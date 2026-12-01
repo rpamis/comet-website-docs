@@ -34,10 +34,42 @@ Comet CLI commands support structured JSON output and non-interactive mode for a
 ```json
 {
   "scope": "auto",
+  "status": "passed",
+  "healthy": true,
+  "repaired": [],
+  "runtime": {
+    "isSecondaryWorktree": false,
+    "currentWorktreeRoot": "/path/to/your-project",
+    "primaryWorktreeRoot": "/path/to/your-project",
+    "currentProjectInstall": "ready",
+    "primaryProjectInstall": "ready",
+    "globalFallbackReady": true,
+    "effectiveScope": "project",
+    "remediation": null
+  },
+  "codegraph": {
+    "cliStatus": "installed",
+    "indexStatus": "current",
+    "mcpStatus": "registered",
+    "agents": [],
+    "effectiveForAgent": {}
+  },
   "results": [
-    { "check": "Comet CLI", "status": "pass", "message": "installed" },
-    { "check": "openspec CLI", "status": "warn", "message": "not installed" },
-    { "check": ".comet.yaml: add-login", "status": "pass", "message": "valid" }
+    {
+      "check": "Comet CLI",
+      "status": "pass",
+      "message": "installed (0.5.8)"
+    },
+    {
+      "check": "openspec CLI",
+      "status": "warn",
+      "message": "not installed"
+    },
+    {
+      "check": "comet-state.yaml: add-login",
+      "status": "pass",
+      "message": "valid (step: collect-evidence, mode: classic)"
+    }
   ]
 }
 ```
@@ -61,12 +93,87 @@ fi
 
 ## comet status --json
 
-`comet status --json` returns active changes with fields such as `phase`, `nextCommand`, `tasksCompleted`, `tasksTotal`, `verifyResult`, and `runtimeEval`.
+`comet status --json` returns a top-level status object (`schema: "comet.status.v2"`) containing active changes with fields such as `phase`, `nextCommand`, `tasksCompleted`, `tasksTotal`, `verifyResult`, and `runtimeEval`.
+
+### Sample output structure
+
+```json
+{
+  "schema": "comet.status.v2",
+  "discovery": {
+    "projectRoot": "/path/to/your-project",
+    "scope": "current-worktree",
+    "applications": "current-selection"
+  },
+  "applications": {
+    "changes": []
+  },
+  "defaultEntry": {
+    "workflow": "classic",
+    "skill": "comet-classic",
+    "source": "project-config"
+  },
+  "workflows": {
+    "native": { "changes": [] },
+    "classic": {
+      "changes": [
+        {
+          "name": "add-login",
+          "workflow": "full",
+          "phase": "build",
+          "buildMode": "subagent-driven-development",
+          "isolation": "branch",
+          "verifyMode": "full",
+          "verifyResult": "pending",
+          "designDoc": "docs/openspec/changes/add-login/design.md",
+          "plan": "docs/superpowers/plans/2026-06-24-add-login.md",
+          "tasksCompleted": 7,
+          "tasksTotal": 12,
+          "nextCommand": "/comet-build",
+          "currentStep": "implement-auth",
+          "runtimeMode": "classic",
+          "runtimeEval": {
+            "stepId": "implement-auth",
+            "passed": false,
+            "requiredEvidence": ["auth-module.ts"],
+            "missingEvidence": ["auth-module.ts"]
+          }
+        }
+      ]
+    }
+  },
+  "unmanagedOpenSpec": [],
+  "changes": [
+    {
+      "name": "add-login",
+      "workflow": "full",
+      "phase": "build",
+      "buildMode": "subagent-driven-development",
+      "isolation": "branch",
+      "verifyMode": "full",
+      "verifyResult": "pending",
+      "designDoc": "docs/openspec/changes/add-login/design.md",
+      "plan": "docs/superpowers/plans/2026-06-24-add-login.md",
+      "tasksCompleted": 7,
+      "tasksTotal": 12,
+      "nextCommand": "/comet-build",
+      "currentStep": "implement-auth",
+      "runtimeMode": "classic",
+      "runtimeEval": {
+        "stepId": "implement-auth",
+        "passed": false,
+        "requiredEvidence": ["auth-module.ts"],
+        "missingEvidence": ["auth-module.ts"]
+      }
+    }
+  ]
+}
+```
 
 Use it for reports:
 
 ```bash
-comet status --json | jq -r '.[] | "\(.name): phase=\(.phase) tasks=\(.tasksCompleted)/\(.tasksTotal) next=\(.nextCommand)"'
+comet status --json | jq -r '.changes[] | "\(.name): phase=\(.phase) tasks=\(.tasksCompleted)/\(.tasksTotal) next=\(.nextCommand)"'
 ```
 
 ## CI initialization
@@ -108,9 +215,12 @@ A typical GitHub Actions sequence is:
 
 ## FAQ
 
-<Accordion title="status returns an empty array">
-  There are no active changes, or the change lacks `.comet.yaml` and was skipped. Invoke `/comet` in
-  an agent platform and let project configuration route to Classic to bring it under Comet state.
+<Accordion title="Why is the changes array empty when running status in CI?">
+  This means there are no active Classic changes in progress, or existing OpenSpec directories have
+  not been brought under Comet management yet (those appear in the `unmanagedOpenSpec` field). In
+  the latter case, invoke `/comet` in your normal development environment and specify the change
+  name to bring it under Comet management (Native changes are listed separately under
+  `workflows.native.changes`).
 </Accordion>
 
 <Accordion title="Should warn block CI?">

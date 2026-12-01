@@ -9,10 +9,10 @@ description: '解析 Classic 流程中的阶段自动检测、状态机流转、
 
 在自动流转体系中，包含两个职责清晰的底层动作：
 
-| 动作类型     | 负责组件           | 具体执行内容                       | 是否受 auto_transition 影响        |
-| ------------ | ------------------ | ---------------------------------- | ---------------------------------- |
-| **阶段推进** | guard `--apply`    | 校验通过后，更新 `.comet.yaml` 中的 `phase` 字段 | 否，只要阶段任务合格，始终会执行更新 |
-| **自动衔接** | `comet-state next` | 阶段更新后，决定是否自动调用下一个阶段的 Skill   | 是，受 `classic.auto_transition` 控制 |
+| 动作类型     | 负责组件           | 具体执行内容                                                         | 是否受 auto_transition 影响        |
+| ------------ | ------------------ | -------------------------------------------------------------------- | ---------------------------------- |
+| **阶段推进** | `comet guard --apply` | 校验通过后，更新状态文件（`comet-state.yaml` / 历史 `.comet.yaml`）中的 `phase` 字段 | 否，只要阶段任务合格，始终会执行更新 |
+| **自动衔接** | `comet state next` | 阶段更新后，决定是否自动调用下一个阶段的 Skill                       | 是，受 `classic.auto_transition` 控制 |
 
 <Warning>
   <strong>阶段推进本身必定会执行</strong>：只要当前阶段的任务达标，guard 的 <code>--apply</code> 就会把 <code>phase</code> 推进到下一状态。<code>auto_transition</code> 仅仅决定是否在当前会话中“一口气自动触发下一个 Skill”。而在所有预设的人工决策点上，无论 <code>auto_transition</code> 设为什么，流程都必须停下来等待你确认。
@@ -35,7 +35,7 @@ description: '解析 Classic 流程中的阶段自动检测、状态机流转、
 ### 第 0 步：扫描当前活跃变更（Active Change）
 
 1. **预设检测（最高优先级）**：若命中 hotfix 或 tweak 场景，直接调用对应的轻量预设 Skill。
-2. 若未命中预设，系统运行 `openspec list --json` 检索项目中所有尚未归档的 change。
+2. 若未命中预设，系统通过 Comet 适配器运行 `comet classic openspec -- list --json`，检索项目中所有尚未归档的 change。
 3. 根据变更数量与输入内容采取对应动作：
 
 | 活跃变更数   | 你的输入           | 系统的实际响应                                            |
@@ -48,24 +48,24 @@ description: '解析 Classic 流程中的阶段自动检测、状态机流转、
 
 ### 第 1 步：读取实际状态
 
-优先读取当前 Classic 产物根目录下的 `changes/<name>/.comet.yaml`。
-新项目默认存储在 `docs/openspec/changes/<name>/.comet.yaml`，保留旧版布局的项目为 `openspec/changes/<name>/.comet.yaml`。
-若该状态机文件缺失，系统会退一步检查 `tasks.md`、`docs/superpowers/` 以及运行 `openspec status` 进行文件级推断。
+系统优先读取绑定工作区中的 SDK Run 与状态文件（新 change 为 `comet-state.yaml`，历史 change 为 `.comet.yaml`）。
+新项目默认存储在 `docs/openspec/changes/<name>/`，保留旧版布局的项目为 `openspec/changes/<name>/`。
+若状态文件缺失或与产物不一致，系统不会仅凭文件存在去猜测或推进阶段，而是先核对 Runtime 归属与检查点，报告具体缺口并按恢复流程补齐。
 
 ### 第 2 步：阶段精准判定
 
-系统按以下顺序从上往下依次匹配，命中即止（以磁盘真实文件为基准；若发现状态机与文件不符，会以文件为准修复 `.comet.yaml`）：
+系统以 Runtime 状态与状态文件记录为准，按以下顺序从上往下依次匹配，命中即止（不凭文件存在猜测阶段或私自改写状态文件）：
 
-| 匹配条件                                       | 最终路由走向                                                      |
-| ---------------------------------------------- | ----------------------------------------------------------------- |
-| `archived: true` 或已进入归档目录              | 提示该变更已全部完结                                              |
-| `verify_result: pass`                          | 进入 `/comet-archive`（先进行归档前确认）                         |
-| `verify_result: fail`                          | 失败 ≤3 次时自动打回 build 修复；第 4 次失败时暂停等待你决策       |
-| `phase: verify` 或任务列表全部完成勾选         | 进入 `/comet-verify` 执行验收                                     |
-| `phase: build` 或已有 Design Doc 但执行未完毕  | full 流程进入 `/comet-build`，预设分别进入 hotfix 或 tweak        |
-| `phase: design` 或已有变更但尚未产出 Design Doc| 进入 `/comet-design` 讨论技术方案                             |
-| `phase: open` 或仅有目录未生成 `.comet.yaml`   | 进入 `/comet-open` 补全需求规格                                   |
-| 无任何活跃变更                                 | 进入 `/comet-open` 创建新变更                                     |
+| 匹配条件                       | 最终路由走向                                                  |
+| ------------------------------ | ------------------------------------------------------------- |
+| `archived: true` 或已完成归档  | 提示该变更已全部完结                                          |
+| `verify_result: pass`          | 进入 `/comet-archive`（先进行归档前确认）                     |
+| `verify_result: fail`          | 失败 ≤ 3 次时自动打回 build 修复；第 4 次失败时暂停等待你决策 |
+| `phase: verify`                | 进入 `/comet-verify` 执行验收                                 |
+| `phase: build`                 | full 流程进入 `/comet-build`，预设分别进入 `/comet-hotfix` 或 `/comet-tweak` |
+| `phase: design`                | 进入 `/comet-design` 讨论技术方案                             |
+| `phase: open`                  | 进入 `/comet-open` 补全需求规格并等待确认                     |
+| 无任何活跃变更                 | 进入 `/comet-open` 创建新变更                                 |
 
 ## 状态转换链路
 
@@ -110,27 +110,30 @@ comet state next <change-name>
 标准输出结构如下：
 
 ```text
-NEXT: auto|manual|done
+NEXT: auto|manual|delivery|done
 SKILL: <skill-name>     # 流程完成（done）时省略
-HINT: <message>         # 仅在 manual 时输出提示信息
+HINT: <message>         # 在 manual 或 delivery 时输出提示信息
 ```
 
-| 输出标识       | 核心含义                                  | 对应触发条件                   |
-| -------------- | ----------------------------------------- | ------------------------------ |
-| `NEXT: auto`   | 自动调用下一个阶段的 Skill            | `auto_transition` 未设为 `false` |
-| `NEXT: manual` | 停止自动流转，输出友好提示并等待你手动执行 | `auto_transition: false`       |
-| `NEXT: done`   | 该变更已全面完成并归档                    | `archived: true`               |
+| 输出标识         | 核心含义                                             | 对应触发条件                                       |
+| ---------------- | ---------------------------------------------------- | -------------------------------------------------- |
+| `NEXT: auto`     | 自动调用下一个阶段的 Skill                           | `auto_transition` 未设为 `false`                   |
+| `NEXT: manual`   | 停止自动流转，输出提示并等待你手动执行下一步         | `auto_transition: false`                           |
+| `NEXT: delivery` | 归档已就绪或已完成，需要继续远端交付与收尾核对       | 处于交付收尾环节（如推送、创建 PR 与 `complete-delivery`） |
+| `NEXT: done`     | 该变更已全面完成并归档                               | `archived: true` 且交付收尾完成                    |
+
+在默认 SDK 模式下，Agent 调用 `comet state next <change-name> --json` 时，Runtime 还会通过 `agent.continuation.mode`（如自动推进、手动暂停或交付收尾）返回结构化的下一步动作与命令指引，避免仅靠文本解析判断流转。
 
 ### 各阶段路由分发表
 
-`next` 命令会根据当前的 `phase` 与工作流类型（full / hotfix / tweak）精准分发后续 Skill：
+`next` 命令会根据推进前的阶段与工作流类型（full / hotfix / tweak）分发后续 Skill：
 
-| 当前 phase | full 流程        | hotfix 预设                      | tweak 预设                      |
-| ---------- | ---------------- | -------------------------------- | ------------------------------- |
-| open       | `/comet-design`  | `/comet-build`（分流至 hotfix）  | `/comet-build`（分流至 tweak）  |
-| design     | `/comet-build`   | —                                | —                               |
-| build      | `/comet-verify`  | `/comet-verify`                  | `/comet-verify`                 |
-| verify     | `/comet-archive` | `/comet-archive`                 | `/comet-archive`                |
+| 完成的 phase | full 流程        | hotfix 预设     | tweak 预设      |
+| ------------ | ---------------- | --------------- | --------------- |
+| open         | `/comet-design`  | `/comet-hotfix` | `/comet-tweak`  |
+| design       | `/comet-build`   | —               | —               |
+| build        | `/comet-verify`  | `/comet-verify` | `/comet-verify` |
+| verify       | `/comet-archive` | `/comet-archive` | `/comet-archive` |
 
 无论前期走的是完整流程还是轻量预设，verify 与 archive 阶段的处理逻辑完全一致，均使用标准化的验收与归档 Skill。
 
@@ -153,7 +156,7 @@ HINT: <message>         # 仅在 manual 时输出提示信息
 `auto_transition` 控制阶段完成后是否自动进入下一步。其生效优先级为：
 
 ```text
-change 级 .comet.yaml > 环境变量 > 项目级 .comet/config.yaml > 内置默认值（true）
+change 级 comet-state.yaml（历史 .comet.yaml） > 环境变量 > 项目级 .comet/config.yaml > 内置默认值（true）
 ```
 
 | 选项值         | 实际效果                              |
@@ -181,25 +184,25 @@ export COMET_AUTO_TRANSITION=false
 | 架构变动信号    | 出现跨模块协作、引入新 capability、Schema 变动、公开 API 变化等重大影响 | 命中任意一项即暂停 |
 | 改动文件数超阈值 | 修改文件数量超过设定的阈值                                            | 暂停等待人工评估 |
 
-| 选项名称                    | 执行效果                                                                    |
-| --------------------------- | --------------------------------------------------------------------------- |
-| 继续按轻量预设推进          | 保持当前预设，继续执行                                                      |
-| 升级为完整 `/comet-classic` | 触发 `transition preset-escalate`，退回 design 阶段补齐设计文档并按全流程推进 |
+| 选项名称                    | 执行效果                                                                                                  |
+| --------------------------- | --------------------------------------------------------------------------------------------------------- |
+| 继续按轻量预设推进          | 保持当前预设，继续执行                                                                                    |
+| 升级为完整 `/comet-classic` | 通过升级确认流程（SDK 为 `propose-escalation` / `decide-escalation`，旧 Compat 为 `transition preset-escalate`），退回 design 阶段补齐设计文档并按全流程推进 |
 
-升级通道 `preset-escalate` 具有严格的事务保证：它会一次性将流程类型切换为 `full`、将阶段回退到 `design` 并清理临时的设计记录，这三个动作要么全部成功，要么完全不执行。
+升级操作具备事务保证：它会一次性将流程类型切换为 `full`、将阶段回退到 `design` 并重置原有的构建与审查配置（要么全部生效，要么保持原状），之后进入 `/comet-design` 补充设计并按完整流程重新确认执行策略。
 
 ## 断点智能恢复
 
-在遭遇对话中断或长上下文被压缩后，只需重新输入 `/comet`。系统会自动重走状态探测逻辑，精准回到断点位置：
+在遭遇对话中断或长上下文被压缩后，只需重新输入 `/comet`。系统会自动重走状态探测逻辑，回到断点位置：
 
-| 异常断点场景                                                           | 系统的恢复策略                                                  |
-| ---------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `phase: build` 且标记为 `plan-ready`（所有配置已选定）                  | 重新呈现联合决策面板，确认无误后清除暂停标记继续执行            |
-| `phase: build` 且标记为 `plan-ready`（尚缺配置）                        | 重新进入联合决策，等待你补选执行方式、TDD 模式与审查严格度      |
-| `phase: build` 且标记为 `plan-ready` 但计划文件丢失                    | 判定为中间文件损坏，由 Agent 重新生成实施计划                   |
-| `phase: verify` 且上轮验收结果为 `fail`                                | 失败 ≤3 次时自动打回 build 修复；第 4 次失败时暂停等待人工决策  |
-| `phase: open` 但实际规格文档已全部齐全                                 | 先自动运行 guard `--apply` 修正状态机，再继续推进               |
-| `phase: archive`                                                       | 限制仅能调用 `/comet-archive` 终结任务                      |
+| 异常断点场景                                           | 系统的恢复策略                                                                                |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `phase: build` 且标记为 `plan-ready`（所有配置已选定） | 收到继续指令后直接沿用有效计划与配置进入实施，不重复询问配置                                  |
+| `phase: build` 且标记为 `plan-ready`（尚缺配置）       | 重新进入联合决策，等待你补选执行方式、TDD 模式与审查严格度                                    |
+| `phase: build` 且标记为 `plan-ready` 但计划文件丢失    | 判定为中间文件缺失，由 Agent 重新生成实施计划                                                 |
+| `phase: verify` 且上轮验收结果为 `fail`                | 失败 ≤ 3 次时自动打回 build 修复；第 4 次失败时暂停等待人工决策                               |
+| `phase: open` 但实际规格文档已全部齐全                 | 先核对产物完整性并确认是否已获最终批准，未批准时展示产物等待批准后再执行 guard `--apply`      |
+| `phase: archive`                                       | 限制仅能调用 `/comet-archive` 终结任务                                                        |
 
 恢复过程完全基于文件，即使会话历史被清空也丝毫不会受到影响。
 

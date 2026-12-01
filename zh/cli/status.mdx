@@ -11,12 +11,23 @@ description: "查看 Native、Classic 及普通 OpenSpec change 的当前进度�
 
 ```bash
 comet status
+comet status --include-history
+comet status --json
 ```
 
-若当前项目没有任何进行中的变更，终端会输出：
+常用选项：
+
+| 选项 | 说明 |
+| --- | --- |
+| `--include-history` | 在当前工作区发现范围内一并包含已结束的 Native 历史变更 |
+| `--json` | 输出结构化的 JSON 状态，供脚本或 Dashboard 解析 |
+
+若当前项目没有任何进行中的变更，终端会输出（中文语言环境下会显示对应中文标签，如 `默认入口`、`发现范围：当前工作区`）：
 
 ```text
 Default Entry: native -> /comet-native [project-config]
+
+Discovery: current worktree (/path/to/your-project)
 
 Native Changes:
 
@@ -34,7 +45,8 @@ Unmanaged OpenSpec Changes:
 输出内容解读：
 
 - `Default Entry`：`/comet` 默认进入哪套工作流。示例中是 Native，入口为 `/comet-native`，依据是当前项目配置。
-- `Native Changes`：当前进行中的 Native change。
+- `Discovery`：当前状态扫描的工作区范围与项目根目录路径。
+- `Native Changes`：当前进行中的 Native change（加上 `--include-history` 时也会包含已结束的 Native 历史记录）。
 - `Classic Changes`：由 Comet 状态机管理、按五阶段推进的 Classic change。
 - `Unmanaged OpenSpec Changes`：不受 Comet 状态机管理的原始 OpenSpec change，需要用 OpenSpec 自己的命令维护。
 - `No active changes.`：该分类下当前没有任务。它不代表 Comet 安装失败，也不代表项目配置有问题。
@@ -86,11 +98,19 @@ comet native status <change-name> --details --json
 comet status --json
 ```
 
-JSON 输出的顶层按工作流分开：
+JSON 输出的顶层按发现范围、应用 Run 与工作流分开：
 
 ```json
 {
   "schema": "comet.status.v2",
+  "discovery": {
+    "projectRoot": "/path/to/your-project",
+    "scope": "current-worktree",
+    "applications": "current-selection"
+  },
+  "applications": {
+    "changes": []
+  },
   "defaultEntry": {
     "workflow": "native",
     "skill": "comet-native",
@@ -105,19 +125,31 @@ JSON 输出的顶层按工作流分开：
 }
 ```
 
-`changes` 是 Classic 和原始 OpenSpec change 合并后的列表，方便上层工具统一遍历；Native change 单独放在 `workflows.native.changes` 里。
+- `discovery`：记录本次查询命中的项目根目录、工作区发现范围（`current-worktree`）以及应用 Run 的查找范围（`current-selection`）。
+- `applications`：当前工作区选中的独立工作流应用 Run 状态列表（若当前未选中则 `changes` 为空数组）。
+- `changes`：Classic 和原始 OpenSpec change 合并后的列表，方便上层工具统一遍历；Native change 单独放在 `workflows.native.changes` 中。
 
-Native 的状态详情命令返回的 JSON 包含 `loop` 迭代进度、验收项通过情况、Runtime 检查日志和 `continuation` 指令：
+Native 的状态详情命令（`comet native status <change-name> --details --json`）对新建的 SDK 变更返回 `comet.native.sdk-status.v1`，包含 `runtimeFormat`、验收进度、验证结论、底层 `run` 状态与历史摘要，以及 `continuation` 指令（旧版兼容格式 Compat 变更仍返回 `schema: "comet.native.v4"`）：
 
 ```json
 {
-  "schema": "comet.native.v4",
+  "schema": "comet.native.sdk-status.v1",
+  "runtimeFormat": "sdk",
   "name": "avatar-upload",
-  "status": "verify",
   "phase": "verify",
-  "loop": { "stage": "verify", "iteration": 1, "attempt": 2 },
-  "acceptance": { "passed": 3, "failed": 0, "blocked": 0, "pending": 0 },
-  "continuation": { "action": "dispatch-verifier" }
+  "status": "verifying",
+  "acceptance": { "total": 3, "passed": 3, "failed": 0, "blocked": 0, "pending": 0 },
+  "verificationResult": "pending",
+  "run": {
+    "id": "native-avatar-upload-20261115",
+    "revision": 6,
+    "status": "waiting",
+    "history": {
+      "settledLimit": 20,
+      "actions": { "total": 4, "omitted": 0, "truncated": false }
+    }
+  },
+  "continuation": { "mode": "advance", "commandArgs": ["comet", "native", "next", "avatar-upload"] }
 }
 ```
 
@@ -133,7 +165,7 @@ Agent 用下面的命令在当前工作区切换选中的 change，你也可以�
 comet native select <change-name>
 ```
 
-在 0.5.5 中，如果想在 Shape 等待确认期间处理无关的修改，可以让 Agent 在后台执行（或由你在终端运行）`comet native select --none`。原 change 和批准记录都会保留，恢复探测也会遵循当前工作区的取消选择。正式工作流材料仍受写入保护；需要继续原任务时，再通过 `comet native select <change-name>` 重新选中即可。
+如果想在 Shape 等待确认期间处理无关的修改，可以让 Agent 在后台执行（或由你在终端运行）`comet native select --none`。原 change 和批准记录都会保留，恢复探测也会遵循当前工作区的取消选择。正式工作流材料仍受写入保护；需要继续原任务时，再通过 `comet native select <change-name>` 重新选中即可。
 
 遇到分支或 worktree 不匹配、任务归属不清、代码还没同步或目录重名时，Runtime 会返回 `await-user` 或 `blocked` 让你先处理，不会切换到其他无关任务。
 

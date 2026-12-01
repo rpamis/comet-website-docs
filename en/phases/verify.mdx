@@ -27,9 +27,9 @@ flowchart TD
     Checks -->|Failure| Repair["Return to Build or accept a non-blocking deviation"]
     Checks -->|Pass| Drift{"Spec drift?"}
     Drift -->|Needs correction| Repair
-    Drift -->|Handled or absent| Report["Save verification_report"]
-    Report --> Guard["comet guard <name> verify --apply"]
-    Guard --> Archive["phase: archive<br/>branch_status: pending"]
+    Drift -->|Handled or absent| Report["Write structured verification report (with check-table placeholder)"]
+    Report --> Guard["comet guard <name> verify --report <ref> --apply --checks <file>"]
+    Guard --> Archive["phase: archive<br/>branch delivery confirmed in archive"]
 ```
 
 ## Verification depth
@@ -43,11 +43,11 @@ Full verification uses `openspec-verify-change` to check spec coverage. Code rev
 
 ## The invoked skill
 
-| Skill                            | Purpose                                  | When it runs                                                                 |
-| -------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------- |
-| `verification-before-completion` | Evidence check before completion claims  | Loaded once before the light/full branch decision; cannot be skipped         |
-| `requesting-code-review`         | Lightweight code review                  | The review item of light verification, run once when `review_mode` is `standard`/`thorough` |
-| `openspec-verify-change`         | OpenSpec spec-coverage check             | Full verification mode; checks spec coverage of proposal, design, and acceptance scenarios |
+| Skill                            | Purpose                                  | When it runs                                                                                          |
+| -------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `verification-before-completion` | Evidence check before completion claims  | Loaded once before the light/full branch decision; cannot be skipped                                  |
+| `requesting-code-review`         | Code review                              | Runs when not in `autonomous` mode and `review_mode` is `standard`/`thorough` (covers `light` & `full`) |
+| `openspec-verify-change`         | OpenSpec spec-coverage check             | Full verification mode; checks spec coverage of proposal, design, and acceptance scenarios            |
 
 When spec drift needs realignment, verify does not load `brainstorming` directly: it returns to Build through `verify-fail`, and the build stage loads it.
 
@@ -62,20 +62,24 @@ When spec drift needs realignment, verify does not load `brainstorming` directly
 
 After all checks pass, the Agent finishes two steps in the background (you do not need to run commands manually):
 
-1. Write the verification report and record its path (`verification_report`), while keeping `branch_status` set to `pending` (never mark the branch as handled during Verify).
-2. Run the phase guard to verify that the report exists on disk, then advance to `phase: archive` and record `verify_result: pass` and `verified_at`, leaving branch delivery for your confirmation in Archive.
+1. Write the verification report and include the `<!-- comet-check-results -->` placeholder for auto-populating the structured check-results table (never mark remote branch delivery complete during Verify).
+2. Run the phase guard to submit check results and validate the verification report; on pass, Comet auto-populates the check table, advances `phase` to `archive`, writes `verify_result: pass` and `verified_at`, and leaves branch delivery for your confirmation in Archive.
 
 <Accordion title="Background command reference (run automatically by /comet-verify)">
 
 ```bash
-# Record the verification report path
-comet state set <change-name> verification_report docs/superpowers/reports/YYYY-MM-DD-<name>-verify.md
+# Default SDK mode: validate report and check results, populate <!-- comet-check-results -->, and advance to archive
+comet guard <change-name> verify \
+  --report docs/superpowers/reports/YYYY-MM-DD-<name>-verify.md \
+  --apply \
+  --checks <checks.json>
 
-# Run the verify phase guard and advance to archive
+# Legacy Compat mode command
+comet state set <change-name> verification_report docs/superpowers/reports/YYYY-MM-DD-<name>-verify.md
 comet guard <change-name> verify --apply
 ```
 
-Do not set `verify_result: pass` by hand, and do not write `branch_status: handled` during Verify.
+Do not set `verify_result: pass` by hand, and do not perform remote branch delivery during Verify (in legacy Compat mode, do not write `branch_status: handled` early).
 
 </Accordion>
 

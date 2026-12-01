@@ -23,9 +23,13 @@ comet doctor --json
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `--json`                | Output structured diagnosis.                                                                                                    |
 | `--scope <scope>`       | Diagnose `auto`, `project` or `global`. The default is `auto`.                                                                  |
-| `--repair`              | Fix the Hook, Rule and current change selection state managed by Comet.                                                         |
-| `--strategy <strategy>` | Restore the Classic root directory migration with values of `continue` or `rollback`; It must be used together with `--repair`. |
-| `--yes`                 | Confirm project repairs that require user consent, such as CodeGraph indexes; It must be used together with `--repair`.         |
+| `--repair`              | Fix the Hook, Rule, and current change selection state managed by Comet; under `--scope global`, back up and rebuild a corrupted project index. |
+| `--strategy <strategy>` | Restore the Classic root directory migration with values of `continue` or `rollback`; must be used together with `--repair`. |
+| `--yes`                 | Confirm project repairs that require user consent, such as CodeGraph indexes; must be used together with `--repair`.         |
+| `--lock-file <file>`    | Inspect a specified shared-storage Runtime lock file in read-only mode without loading project integration logic.            |
+| `--lock-token <token>`  | Used with `--lock-file`, `--repair`, and `--confirmed` to clean up only the lock record matching the inspected token.        |
+| `--confirmed`           | Used with `--lock-file` and `--repair` to confirm that the original lock holder and all of its child processes have stopped. |
+| `--import-legacy-runtime` | Import business records from the current project's legacy Runtime directory while preserving the source files.             |
 
 ## First, let's look at the text output
 
@@ -64,17 +68,24 @@ Each line in the output corresponds to a type of check:
 
 | Output item                                         | Inspection function                                                                                |
 | --------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `Environment`                                       | What are the current Node, platform, project path and global directory?                            |
-| `Comet CLI` / `openspec CLI`                        | Whether the CLI is installed and the current version.                                              |
-| `Superpowers`                                       | Is the external Superpowers available?                                                             |
-| `Classic artifact layout` / `Classic OpenSpec root` | Whether the root directory of the Classic configuration exists and is readable.                    |
-| `working directories`                               | Are the working directories such as `changes`, archive directory and `specs` complete?             |
-| `Comet skills` / `scripts present`                  | Are the Skill and Runtime scripts of the current scope complete?                                   |
-| `CodeGraph CLI`                                     | Has the CodeGraph CLI been installed?                                                              |
-| `CodeGraph project index`                           | Whether the current project index is up to date, incomplete, outdated or uninitialized.            |
-| `CodeGraph MCP registration`                        | Whether the detected Agent has registered a valid CodeGraph MCP.                                   |
-| `CodeGraph effective for <Agent>`                   | Whether the Agent simultaneously possesses the CLI, the latest index and a valid MCP registration. |
-| `current selection`                                 | Is there a Comet Change to which the current write belongs?                                        |
+| `Project registry`                                  | Whether the local global project registry file exists and is valid.                                |
+| `project config`                                    | Whether `.comet/config.yaml` is valid and has no unfinished configuration write transaction.       |
+| `Worktree runtime`                                  | In a secondary Git worktree, whether the project-level install or global fallback Runtime is ready.|
+| `Environment`                                       | Current Node.js version, OS platform, project path, and global home directory.                     |
+| `Comet CLI` / `openspec CLI`                        | Whether the CLI tools are installed and their current versions.                                    |
+| `Superpowers`                                       | Whether the external Superpowers dependency is available in the current environment.               |
+| `Classic artifact layout` / `Classic OpenSpec root` | Whether the configured Classic artifact root directory exists and is readable/writable.            |
+| `working directories`                               | Whether working directories such as `changes`, archive directory, and `specs` are complete.        |
+| `Comet skills` / `scripts present`                  | Whether Skills and Runtime scripts in the current scope are complete.                              |
+| `rules: <Platform> (<scope>)`                       | Whether managed workflow Rule files for installed platforms are complete and free of legacy Rules. |
+| `hook runtime: <Platform> (<scope>)`                | Whether the platform's managed Router Guard runtime script is at the current version.              |
+| `hooks: <Platform> (<scope>)`                       | Whether platform Hook registration is unique and valid, or missing, duplicated, or conflicting.    |
+| `hook trust: <Platform> (<scope>)`                  | Trust reminder for ZCode workspace Hooks (must be manually trusted in ZCode settings).             |
+| `CodeGraph CLI`                                     | Whether the CodeGraph CLI is installed.                                                            |
+| `CodeGraph project index`                           | Whether the current project code index is up to date, incomplete, stale, or uninitialized.         |
+| `CodeGraph MCP registration`                        | Whether detected Agent platforms have registered the CodeGraph MCP service properly.               |
+| `CodeGraph effective for <Agent>`                   | Whether an Agent simultaneously has the CLI, an up-to-date index, and a valid MCP registration.    |
+| `current selection`                                 | Whether a Comet change or application Run is currently selected and whether its state is healthy.  |
 
 ## Select the inspection range
 
@@ -104,11 +115,28 @@ The top-level output will first tell you the overall result:
   "status": "failed",
   "healthy": false,
   "repaired": [],
+  "runtime": {
+    "isSecondaryWorktree": false,
+    "currentWorktreeRoot": "/path/to/your-project",
+    "primaryWorktreeRoot": "/path/to/your-project",
+    "currentProjectInstall": "ready",
+    "primaryProjectInstall": "ready",
+    "globalFallbackReady": true,
+    "effectiveScope": "project",
+    "remediation": null
+  },
+  "codegraph": {
+    "cliStatus": "installed",
+    "indexStatus": "current",
+    "mcpStatus": "registered",
+    "agents": [],
+    "effectiveForAgent": {}
+  },
   "results": [
     {
       "check": "Comet CLI",
       "status": "pass",
-      "message": "installed (0.4.0-beta.19)"
+      "message": "installed (0.5.8)"
     },
     {
       "check": "Classic OpenSpec root",
@@ -119,9 +147,9 @@ The top-level output will first tell you the overall result:
 }
 ```
 
-`healthy: false` indicates that there is at least one `fail`. Repair suggestions are in `results[].message`. Only when `status` is `passed` and `healthy` is `true` does the environment check pass completely. The `runtime` and `codegraph` fields will also provide the Runtime source and detailed status of the CodeGraph.
+`healthy: false` indicates that there is at least one `fail`. Repair suggestions are in `results[].message`. Only when `status` is `passed` and `healthy` is `true` does the environment check pass completely.
 
-The `codegraph` object includes `cliStatus`, `indexStatus`, `mcpStatus`, `agents` and `effectiveForAgent`. The Agent will only be marked as effective when the CLI is installed, the project index is up to date, and the corresponding MCP configuration points to the CodeGraph service.
+The `runtime` object summarizes installation availability for the current and primary worktrees along with the active scope (`effectiveScope`). The `codegraph` object includes `cliStatus`, `indexStatus`, `mcpStatus`, `agents`, and `effectiveForAgent`. An Agent is marked effective only when the CLI is installed, the project index is up to date, and the corresponding MCP configuration points to the CodeGraph service.
 
 ## When should `--repair` be used
 
@@ -135,13 +163,19 @@ comet doctor --repair
 
 ## Legacy locks in shared installation and plugin storage
 
-Inspect a specific legacy lock without writing:
+Inspect a specific legacy lock in read-only mode first:
 
 ```bash
 comet doctor --lock-file <lock-file-path> --json
 ```
 
-This check does not load project integration logic or terminate running processes. Follow the prompt only when the diagnostic outputs an executable command. Ordinary Native and Classic workflows no longer create coordination locks; shared-store diagnosis is not a routine workflow recovery step.
+This check does not load project integration logic or terminate running processes. After confirming that the original lock holder and all of its child processes have stopped, and verifying `lock.token` in the output, run the cleanup command:
+
+```bash
+comet doctor --lock-file <lock-file-path> --repair --confirmed --lock-token <token> --json
+```
+
+This cleanup removes only the stale lock record matching `token`, preserves existing results, and does not replay the original operation. Ordinary Native and Classic workflows no longer create cross-process coordination locks; shared-store diagnosis is not a routine workflow recovery step.
 
 ## Troubleshooting sequence
 

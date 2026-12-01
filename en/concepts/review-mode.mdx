@@ -82,7 +82,7 @@ Under `thorough`, Comet starts a separate background reviewer for each completed
 
 ## Final comprehensive review (verify stage)
 
-The change's **final comprehensive code review runs only in the verify stage**. After build finishes all tasks, it **does not append a final reviewer** and moves straight into verify. `review_mode` decides whether verify performs this final comprehensive review: `off` skips it and records the reason; `standard` and `thorough` both run it.
+The change's **final comprehensive code review runs only in the verify stage**. After build finishes all tasks, it **does not append a final reviewer** and moves straight into verify. `review_mode` decides whether verify performs this final comprehensive review: `off` skips it and records the reason; `standard` and `thorough` both run it. In addition, when the full workflow uses `autonomous` execution mode, `review_mode` cannot be set to `off` and must be `standard` or `thorough`.
 
 The `executing-plans` boundary: the main session executes tasks directly and has no task-level reviewers like `subagent-driven-development`; code review targets the finished diff, with intensity following `review_mode`. Under `standard`, no whole-change review is requested inside build, and once all tasks pass acceptance the change moves straight into verify; under `thorough`, a segmented review runs after every 3 completed tasks (with 3 or fewer tasks there is no in-build review), and each segmented review only covers that segment's diff — the final comprehensive review of the whole change still runs in the verify stage.
 
@@ -136,7 +136,7 @@ Hitting **any** of the following marks a task as risky (decided jointly by the i
 - Data or schema migration
 - Public API contract or external interface changes
 - The implementer returns `DONE_WITH_CONCERNS`
-- A single task diff over 200 lines
+- A single task diff over 200 lines, confirmed by the main session to carry logic complexity or structural risk
 
 ## Boundary with Superpowers SDD
 
@@ -215,10 +215,10 @@ The coordinator maintains `.comet/subagent-progress.md`, recording each task's i
 The resolution priority of `review_mode`:
 
 ```text
-change .comet.yaml > COMET_REVIEW_MODE environment variable > classic.review_mode in .comet/config.yaml > standard
+change comet-state.yaml (legacy .comet.yaml) > COMET_REVIEW_MODE environment variable > classic.review_mode in .comet/config.yaml > standard
 ```
 
-When a change is created, the full workflow snapshots the project default into its own `.comet.yaml`; hotfix/tweak hardcode `off`.
+When a change is created, the full workflow snapshots the project default into its own `comet-state.yaml` (`.comet.yaml` for legacy changes); hotfix/tweak hardcode `off`.
 
 <Note>
   Since 0.4.0-beta.1, the default for a newly created change changed from <code>null</code> (disabled)
@@ -246,6 +246,11 @@ In a full workflow, you choose `review_mode` at the build decision panel (or ask
 <Accordion title="Background Agent command reference">
 
 ```bash
+# Default SDK mode: propose and confirm build execution config (build_mode, tdd_mode, review_mode)
+comet state propose-build <change-name> --build-mode <mode> --tdd-mode <tdd|direct> --review-mode standard --json
+comet state decide-build <change-name> --decision approved --proposal-hash <proposalHash> --json
+
+# Legacy Compat mode command
 comet state set <change-name> review_mode standard
 ```
 
@@ -261,14 +266,12 @@ This only supplies a default at the resolver layer; it does not affect a `review
 
 ## Hard constraint (full workflow leaves build)
 
-`review_mode` is a **hard gate** of the full workflow, enforced by two independent checks:
+`review_mode` is a **hard gate** of the full workflow:
 
-| Layer | Checkpoint | Failure behavior |
-| ----- | ---------- | ---------------- |
-| `comet guard <name> build` | `review_mode selected` check | Prompt you to choose and show the `comet state set` command |
-| `comet state transition <name> build-complete` | `requireBuildDecisions` | Reject the transition |
+1. In default SDK mode, `review_mode` must be confirmed through `propose-build` / `decide-build` (`off` is disallowed under `autonomous` mode), and verified along with check results by `comet state complete-build`;
+2. In legacy Compat mode, the phase guard must pass `review_mode selected`, and `comet state transition <change-name> build-complete` verifies the field.
 
-Both layers must pass before you leave build. hotfix/tweak are exempt (they default to `off`).
+The workflow enters the verify stage only after validation passes. hotfix/tweak are exempt (they default to `off`).
 
 <Note>
   <code>review_mode</code> is not a required field, so <code>.comet.yaml</code> files from before 0.4.0

@@ -81,26 +81,26 @@ To prevent cross-directory mistakes, ordinary status checks and diagnostics insp
 
 Suppose a third parallel task `session-device-limit` (concurrent device cap) **also modifies `specs/authentication/spec.md`**. When either one reaches Archive, Native protects the official Spec from silent overwrites:
 
-### 1. Requirement-level detection and conflict pause
+### 1. Requirement-level merging and conflict detection
 
-When modifying an existing capability, each change records requirement-level operations (`add`, `modify`, `remove`, `rename`) and baseline hashes in `delta.yaml`:
+When modifying an existing capability, each change records operations (`add`, `modify`, `remove`, `rename`) by Requirement ID in `delta.yaml`:
 
-- If the two changes touch **disjoint requirements** inside `authentication`, the Runtime can merge them safely against the baseline snapshot;
-- If both modify the **same requirement** or have concurrent conflicts, Archive preflight pauses, lists the conflicting parallel Change (such as `session-device-limit`) or requirement IDs, and waits for you to choose the archive order in chat.
+- If the two changes touch **non-overlapping Requirement IDs** inside `authentication`, once the first change merges into the canonical Spec, the later change's `delta.yaml` still merges directly;
+- If both modify the **same Requirement ID** and cause a structural conflict, Archive preflight pauses for the later change and lists the conflicting Requirement IDs without overwriting the canonical Spec.
 
-### 2. Confirm the first Change to archive
+### 2. The first Change merges directly into the canonical Spec
 
-Once you decide to archive `session-retry-policy` first:
+Once `session-retry-policy` passes verification first, it can archive directly (no `--serial-first` flag is needed on the SDK path):
 
-1. The Agent confirms the order in the background with `--serial-first session-retry-policy` (bound to the current state version so stale instructions are rejected if state changes);
-2. `session-retry-policy` merges its updates into the project's official `specs/authentication/spec.md` and archives its directory.
+1. After Archive preflight passes, the Runtime merges `session-retry-policy`'s `delta.yaml` into the project's official `specs/authentication/spec.md`;
+2. Completes directory archiving and performs Git delivery according to your confirmation.
 
-### 3. Realign the second Change to the new baseline and re-verify
+### 3. Revise, reconcile, and re-verify the later Change on conflict
 
-When advancing `session-device-limit` next, tests run against the old baseline cannot be carried straight into Archive. The Agent walks through four steps with you:
+When advancing `session-device-limit` to Archive next, if Archive preflight pauses due to a structural conflict on the same Requirement ID, tests run against the old baseline cannot be carried straight into Archive. The Agent walks through four steps with you:
 
 1. Pull and re-read the updated official `specs/authentication/spec.md`;
-2. Combine it with your `brief.md` to preserve both intentions, update the change's target Spec (or `delta.yaml`), and run the sync action returned by the Runtime;
+2. Combine it with your `brief.md` to preserve both intentions, and have the Agent initiate a requirement revision back to Shape to update `delta.yaml` and the target Spec and re-confirm;
 3. Adjust affected implementation code to match the new baseline and rerun relevant tests via platform tools;
 4. Pass Verify again before completing Archive.
 

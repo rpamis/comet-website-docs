@@ -17,23 +17,23 @@ description: "解答 comet eval 两种入口、collect/run 区别、环境准备
 
 <Accordion title="comet eval 和 comet skill check 有什么区别">
   `comet eval` 评估 Skill 的任务表现与可靠性，并输出可追溯报告。
-  它可以读取 `comet/eval.yaml`（常见于 `/comet-any` 生成包），也能直接评估本地 Skill 目录。
+  它可以读取 `application.json`（`/comet-any` 产出的 SDK 应用）、`comet/eval.yaml`（自定义清单或旧版 Bundle），也能直接评估本地 Skill 目录。
   没有 manifest 时，普通运行会生成并缓存 2–4 个任务。
   `--quick` 才会固定为 `generic-skill-smoke`。
-  `comet skill check` 只检查某次 Run 是否缺 artifact 或状态，不执行模型任务，也不产出发布证据（读取 `comet/checks.yaml`）。
-  发布 readiness 需要完整包的 `comet eval` 证据。
+  `comet skill check` 只检查某次 Run 是否缺 artifact 或状态，不执行模型任务，也不产出创建期评估证据（读取 `comet/checks.yaml`）。
+  验证完整应用的发布就绪状态需要通过本地产物验收，并按需运行 `comet eval` 获取模型质量证据。
   详见[Runtime check](/zh/eval/runtime)。
 </Accordion>
 
 <Accordion title="我需要懂 pytest 或 Docker 吗">
   不需要。
-  日常使用只要判断入口：`--manifest` 还是 `--skill-path`。
+  日常使用只要判断入口：本地 Skill 目录、`application.json` 还是 `comet/eval.yaml`。
   底层运行细节由 harness 处理。
   详见[Eval harness](/zh/eval/harness)。
 </Accordion>
 
   <Accordion title="两套评估系统是什么意思">
-    创建期评估（`comet eval`，读本地 Skill 目录或 `comet/eval.yaml`）和运行期检查（`comet skill check`，读 `comet/checks.yaml`）。前者是发布证据，后者是 Run 完成度检查。详见[评估系统概览 · 两套评估系统](/zh/eval/overview#两套评估系统-不要混淆)。
+    创建期评估（`comet eval`，读本地 Skill 目录、`application.json` 或 `comet/eval.yaml`）和运行期检查（`comet skill check`，读 `comet/checks.yaml`）。前者产出创建期评估证据，后者是单次 Run 完成度检查。详见[评估系统概览 · 两套评估系统](/zh/eval/overview#两套评估系统-不要混淆)。
   </Accordion>
 </AccordionGroup>
 
@@ -41,7 +41,7 @@ description: "解答 comet eval 两种入口、collect/run 区别、环境准备
 
 <AccordionGroup>
   <Accordion title="运行 eval 需要什么环境">
-    需要 `uv`、Python 3.11+、Docker、选定的 Agent CLI 以及对应的模型凭证。核心 Comet 运行时不需要这些，只有 `comet eval` 需要。完整准备步骤见[评估快速上手 · 你要准备什么](/zh/eval/quickstart#你要准备什么)。
+    需要 `uv`、Python 3.11+、Docker、选定的 Agent CLI 以及对应的模型凭证。核心 Comet 运行时不需要这些，只有 `comet eval` 需要。完整准备步骤见[评估快速上手](/zh/eval/quickstart)和 [Eval Agent 启动配置](/zh/eval/agent-setup)。
   </Accordion>
 
 <Accordion title='评估瞬间"通过"但实际未执行'>
@@ -66,7 +66,7 @@ description: "解答 comet eval 两种入口、collect/run 区别、环境准备
 </Accordion>
 
   <Accordion title="API key 怎么配">
-    `export ANTHROPIC_API_KEY=sk-ant-...`，或在用户级 `%USERPROFILE%\.comet\eval\\.env` / `~/.comet/eval/.env` 里配置（`comet eval` 会自动加载）。用代理型凭证（BigModel / OpenRouter）时用 `ANTHROPIC_AUTH_TOKEN`。
+    在当前 shell 环境变量或用户级 `%USERPROFILE%\.comet\eval\.env` / `~/.comet/eval/.env` 里配置（首次执行真实评估时 CLI 会自动生成带注释模板并加载）。不同 Agent 使用各自凭据：Claude Code 用 `ANTHROPIC_API_KEY`（代理型凭证用 `ANTHROPIC_AUTH_TOKEN` + `ANTHROPIC_BASE_URL`），Codex 用 `OPENAI_API_KEY`，Qoder 用 `QODER_PERSONAL_ACCESS_TOKEN`，CodeBuddy 用 `CODEBUDDY_API_KEY` 或 `CODEBUDDY_AUTH_TOKEN`；也可以通过 `BENCH_API_KEY` / `BENCH_BASE_URL` / `BENCH_MODEL` 配置通用主任务参数。详见 [Eval Agent 启动配置](/zh/eval/agent-setup)。
   </Accordion>
 </AccordionGroup>
 
@@ -74,17 +74,17 @@ description: "解答 comet eval 两种入口、collect/run 区别、环境准备
 
 <AccordionGroup>
   <Accordion title="--manifest 和 --skill-path 该用哪个">
-    评估任意本地 Skill 目录用 `--skill-path`（传目录即可，没有 manifest 时普通运行会生成任务），这是默认入口。需要固定冒烟时显式加 `--quick`。评估 `/comet-any` 生成的完整包（带 `comet/eval.yaml`）用 `--manifest`，跑完整 profile 任务集，结果才是发布证据。要进入发布 readiness 必须用完整包 manifest。两者互斥。
+    评估任意本地 Skill 目录用 `--skill-path`（直接传目录即可，无 manifest 时默认生成 2–4 个受限任务，加 `--quick` 固定跑冒烟）。评估 `/comet-any` 产出的 SDK 应用直接传入 `application.json`（如 `comet eval ./<app-dir>/application.json`，输出 JSON 结构化结果）。评估自定义 `comet/eval.yaml` 清单或旧版 Bundle 用 `--manifest`，跑完整 profile 任务集。`--manifest` 与 `--skill-path` 互斥。
   </Accordion>
 
   <Accordion title="manifest 里的 current-bundle-hash 需要手工替换吗">
-    不需要。`/comet-any` 生成的 `<current-bundle-hash>` 会在 collect/run 前解析为当前 Bundle draft hash，并写入临时 manifest。Comet 不会修改源 Bundle 和源 `comet/eval.yaml`。只有 manifest 已离开原 Bundle、找不到 `bundle.yaml` 或 draft 无法加载时才会报错。
+    不需要。这是旧版 Bundle 的占位机制：旧版 `comet/eval.yaml` 中的 `<current-bundle-hash>` 会在 collect/run 前解析为当前 Bundle draft hash，并写入临时 manifest。Comet 不会修改源 Bundle 和源 `comet/eval.yaml`。只有 manifest 已离开原 Bundle、找不到 `bundle.yaml` 或 draft 无法加载时才会报错。当前 `/comet-any` 产出的 SDK 应用直接使用 `application.json`，不涉及该占位符。
   </Accordion>
 
 <Accordion title="--quick 是什么，默认 task 是什么">
   `--quick` 配合 `--skill-path` 使用，明确选中 `generic-skill-smoke`
   task。普通传目录运行时会根据 Skill 快照生成并缓存 2–4 个任务。`--quick`
-  是低成本冒烟，不等于发布前完整证据，准备发布时仍需走完整包 manifest 路径。
+  是低成本冒烟，不等于完整应用的发布就绪验证；评估 `/comet-any` 应用请直接运行 `comet eval ./<app-dir>/application.json`（旧版 Bundle 走 `--manifest` 路径）。
 </Accordion>
 
 <Accordion title="为什么先 collect 再 run">
@@ -134,21 +134,18 @@ description: "解答 comet eval 两种入口、collect/run 区别、环境准备
 
 <AccordionGroup>
   <Accordion title="Eval 通过了就能发布吗">
-    Eval 通过只是条件之一。`/comet-any` 或后端会把 eval 证据纳入 readiness：没有证据、失败、对应旧 hash 都不能 publish。通过且 hash 匹配才能进入 review/publish。详见[评估系统概览](/zh/eval/overview)。
+    Eval 只是质量验证的一部分。在 `/comet-any` 中，**本地产物验收**才是安装分发前的必需门禁，模型 Eval 为可选的客观质量依据（允许显式跳过并记录跳过状态）。安装前还需确认应用内容摘要（`contentHash` / `applicationHash`）与已有验收证据一致，并完成安装预览确认。旧版 Bundle 流程仍要求通过匹配当前 draft hash 的 `comet/eval.yaml` 评估才能进入 `comet publish`。详见[评估系统概览](/zh/eval/overview)。
   </Accordion>
 
 <Accordion title="eval 证据对应旧 hash 是什么意思">
-  说明上次评估之后 Skill 修改过（draft hash 变了），
-  旧评估结果不再有效。需要重新跑 `comet eval ... --html` 生成绑定当前
-  hash 的证据。
+  说明上次验收或评估之后应用内容或依赖发生过修改（`contentHash` / `applicationHash`，或旧版 Bundle 的 `draftHash` 已变化），旧证据不再有效。需要重新通过本地验收并按需重新运行 `comet eval`，生成绑定当前摘要的新证据。
 </Accordion>
 
 <Accordion title="我能手工把报告路径写进发布状态吗">
-  不要。`/comet-any` 会通过 Bundle 后端记录结构化证据。手工编辑 Bundle
-  状态或内部 JSON 会破坏 hash 绑定和 readiness 校验。
+  不要。`/comet-any` 会通过 Runtime 自动记录结构化的验收与 Eval 证据（旧版 Bundle 由 Bundle 后端记录）。手工编辑状态文件或内部 JSON 会破坏摘要校验与发布就绪状态检查。
 </Accordion>
 
   <Accordion title="quick smoke 能当发布证据吗">
-    不能。`--skill-path --quick` 只是早期冒烟，覆盖范围有限。发布前必须通过 `/comet-any` 生成 `comet/eval.yaml`，再用 `--manifest` 跑完整评估。
+    不能。`--skill-path --quick` 只是早期冒烟，覆盖范围有限。验证 `/comet-any` 生成应用的发布就绪状态，必须先通过本地产物验收，并按需评估其 `application.json`（旧版 Bundle 则通过 `--manifest` 评估 `comet/eval.yaml`）。
   </Accordion>
 </AccordionGroup>

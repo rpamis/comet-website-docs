@@ -13,46 +13,48 @@ description: '使用稳定的 comet state、guard、handoff 和 archive 命令�
 
 ```bash
 comet state <subcommand>
-comet guard <change-name> <phase> [--apply]
+comet guard <change-name> <phase> [options] [--apply]
 comet handoff <change-name> [options]
-comet archive <change-name> [--dry-run]
+comet archive <change-name> [--dry-run|--recover]
+comet check run|rerun <change-name> <build|verify>
+comet classic <command> [args]
 ```
 
-| 公开命令        | 职责                                                     | 详细参考                                   |
-| --------------- | -------------------------------------------------------- | ------------------------------------------ |
-| `comet state`   | 选择当前 change，读写状态，记录命令证据并解析下一步      | [comet state](/zh/scripts/comet-state)     |
-| `comet guard`   | 检查阶段条件；带 `--apply` 时通过合法 transition 推进    | [comet guard](/zh/scripts/comet-guard)     |
-| `comet handoff` | 查看正式交接来源；`--full` 按需生成原文阅读视图          | [comet handoff](/zh/scripts/comet-handoff) |
-| `comet archive` | 完成最终确认后的 OpenSpec 合并与归档收尾                 | [comet archive](/zh/scripts/comet-archive) |
+| 公开命令 | 职责 | 详细参考 |
+| --- | --- | --- |
+| `comet state` | 选择当前 change，读写状态，提交 SDK 提案/决定、任务完成与交付校验，解析下一步 | [comet state](/zh/scripts/comet-state) |
+| `comet guard` | 检查阶段条件与平台检查报告；带 `--apply` 时通过校验后推进阶段 | [comet guard](/zh/scripts/comet-guard) |
+| `comet handoff` | 查看正式交接来源；`--full` 按需生成原文阅读视图 | [comet handoff](/zh/scripts/comet-handoff) |
+| `comet archive` | 完成确认后的 OpenSpec 合并、归档收尾及 SDK 中断恢复 | [comet archive](/zh/scripts/comet-archive) |
+| `comet check` | 兼容命令：仅返回使用 Agent 平台工具执行构建/验证检查的指引，不直接执行项目命令 | [comet guard](/zh/scripts/comet-guard) |
+| `comet classic` | Classic 完整命令组，除上述快捷入口外还提供 `validate`、`workspace prepare/resolve`、`openspec --`、`root show/move` 和 `context-cost` | [Classic 命令概览](/zh/scripts/overview) |
 
-当前支持的 Node.js 版本见[安装要求](/zh/guides/install-and-update)。
+当前支持的 Node.js 版本要求见[安装要求](/zh/guides/install-and-update)。
 
-## 内部 launcher 的兼容背景
+## 跨平台运行时与随包 launcher
 
-0.3.x 时代，Comet 的状态、守卫、交接和归档逻辑由 7 个 Bash 脚本承担。这套脚本在 macOS 和 Linux 上可以正常运行，但 Windows 用户必须额外安装 Git Bash 或 WSL 才能跑完整工作流，路径转义和 shell 差异也常常带来问题。
+Comet 的内部命令采用薄 `.mjs` launcher 加共享打包运行时（`comet-runtime.mjs` / `comet-entry-runtime.mjs`）的实现方式。运行时由 TypeScript 源码构建并自带依赖，不依赖项目的 `node_modules`，在 Windows、macOS 和 Linux 上行为一致，不需要 Git Bash 或 WSL。排障或复制安装文件时，launcher 与共享运行时必须保持同一版本。
 
-0.4.0-beta.1 把这些脚本迁移到 Node `.mjs` 运行时；当前发布形态是薄 launcher 加共享的生成 runtime，带来了三点变化：
+### 随包 launcher 一览
 
-| 方面     | 0.3.x（Bash）          | 0.4.0-beta.1（Node）                                |
-| -------- | ---------------------- | --------------------------------------------------- |
-| 运行依赖 | Bash / Git Bash / WSL  | 仅 Node.js 22+                                      |
-| 跨平台   | Windows 需要额外 shell | Windows、macOS、Linux 同一套命令                    |
-| 实现来源 | 散落的 shell 逻辑      | 薄 `.mjs` launcher + 生成的共享 `comet-runtime.mjs` |
+安装包在 `comet/scripts/` 目录下分发以下 14 个脚本：
 
-公开/兼容 launcher 只导入同目录的 `comet-runtime.mjs` 并调用对应命令。共享 runtime 由 TypeScript 源码构建，并把运行依赖一起打包，因此不依赖项目自己的 `node_modules`；排障或复制安装文件时，launcher 与 `comet-runtime.mjs` 必须保持同一版本。
-
-## 随包 launcher 一览
-
-| 脚本                      | 职责                                                            | 详细参考                                   |
-| ------------------------- | --------------------------------------------------------------- | ------------------------------------------ |
-| `comet-env.mjs`           | 脚本定位器：打印脚本目录绝对路径，是其他脚本的引导入口          | —                                          |
-| `comet-state.mjs`         | 读取、设置和转换 `.comet.yaml`，并解析下一步 Skill              | [comet-state](/zh/scripts/comet-state)     |
-| `comet-guard.mjs`         | 检查阶段条件；带 `--apply` 时校验通过后推进状态                 | [comet-guard](/zh/scripts/comet-guard)     |
-| `comet-handoff.mjs`       | 查看正式交接来源，按需生成 Markdown 阅读视图                    | [comet-handoff](/zh/scripts/comet-handoff) |
-| `comet-archive.mjs`       | 调用 OpenSpec archive 并完成归档收尾                            | [comet-archive](/zh/scripts/comet-archive) |
-| `comet-yaml-validate.mjs` | 校验 `.comet.yaml` 字段、枚举和路径，是阶段检查的预检查步骤     | —                                          |
-| `comet-hook-guard.mjs`    | PreToolUse 写入钩子，按当前阶段阻止不允许的源码写入             | —                                          |
-| `comet-intent.mjs`        | 解析 `/comet` 路由上下文，路由到 full / hotfix / tweak / resume | —                                          |
+| 脚本 | 职责 | 详细参考 |
+| --- | --- | --- |
+| `comet-runtime.mjs` | Classic 核心命令共享的打包运行时模块 | — |
+| `comet-entry-runtime.mjs` | `/comet` 入口路由与恢复探测共享的打包运行时模块 | — |
+| `comet-env.mjs` | 脚本定位器：打印脚本目录绝对路径，是其他脚本的引导入口 | — |
+| `comet-state.mjs` | 对应 `comet state`，读写状态并解析下一步 | [comet-state](/zh/scripts/comet-state) |
+| `comet-guard.mjs` | 对应 `comet guard`，检查阶段条件并按 `--apply` 推进状态 | [comet-guard](/zh/scripts/comet-guard) |
+| `comet-check.mjs` | 对应 `comet check`，返回平台检查执行指引（兼容保留） | [comet-guard](/zh/scripts/comet-guard) |
+| `comet-handoff.mjs` | 对应 `comet handoff`，查看正式交接来源或生成原文阅读视图 | [comet-handoff](/zh/scripts/comet-handoff) |
+| `comet-archive.mjs` | 对应 `comet archive`，调用 OpenSpec archive 并完成归档或恢复 | [comet-archive](/zh/scripts/comet-archive) |
+| `comet-yaml-validate.mjs` | 校验状态文件字段、枚举和路径，是阶段检查的预检查步骤 | — |
+| `comet-intent.mjs` | 解析 `/comet` 路由上下文，路由到 full / hotfix / tweak / resume | — |
+| `comet-resume-probe.mjs` | 对应 `comet resume-probe`，只读判断自然语言恢复意图 | [comet resume-probe](/zh/cli/resume-probe) |
+| `comet-hook-router.mjs` | 统一的 PreToolUse 路由守卫入口，按当前选中的工作流分派拦截检查 | — |
+| `comet-hook-router-guard.mjs` | Router Hook 的底层写入守卫逻辑 | — |
+| `comet-hook-guard.mjs` | 旧版兼容 PreToolUse 写入守卫脚本（新安装使用统一 Router Hook） | — |
 
 <Note>
   <code>comet-*.mjs</code> 是随包分发的内部 launcher，保留给兼容和高级排障。Agent 指令、脚本集成或终端排障应优先使用上面的稳定 CLI；多数用户日常只需要{' '}
@@ -78,58 +80,67 @@ COMET_ARCHIVE="$COMET_SCRIPTS_DIR/comet-archive.mjs"
 
 ## 脚本如何协作
 
-一次正常的阶段推进，背后是几个脚本的接力：
+一次正常的阶段推进，背后是几个命令的协同校验：
 
 ```mermaid
 flowchart LR
-    A["YAML 状态预检查"] --> B["comet guard<br/>检查阶段条件"]
+    A["状态与证据预检查"] --> B["comet guard<br/>检查阶段条件与平台报告"]
     B -->|全部 PASS| C{"--apply?"}
-    C -->|是| D["comet state transition<br/>推进状态 + 写审计"]
+    C -->|是| D["推进阶段 + 记录运行审计"]
     C -->|否| E["仅报告就绪<br/>不改动状态"]
-    D --> F["comet state next<br/>解析下一步 Skill"]
-    H["comet-hook-guard<br/>PreToolUse 拦截越界写入"] -.守护.-> B
+    D --> F["comet state next<br/>解析下一步动作或 Skill"]
+    H["comet-hook-router<br/>PreToolUse 拦截越界写入"] -.守护.-> B
 ```
 
-- **`comet guard` 先做 YAML 状态预检查**；状态文件结构不合法时直接中止，不会继续检查阶段条件。
-- **不带 `--apply`** 时，守卫只报告"是否就绪"，不改任何状态；带 `--apply` 时，校验全过后才会推进 `phase`。
-- **`comet state transition` 和 `comet guard --apply` 共享同一份转移语义**，所以两条推进路径的行为一致。
-- **`comet-hook-guard`** 作为 PreToolUse 钩子常驻，在 `open`/`design`/`archive` 阶段阻止源码写入，在"提前写实现"发生之前就拦住。
+- **`comet guard` 先做状态与产物预检查**；状态文件结构不合法或缺失必需提案/审批记录时直接中止，不会继续检查阶段条件。
+- **不带 `--apply`** 时，守卫只报告“是否就绪”，不改任何状态；带 `--apply` 时，校验全过后才会推进阶段。
+- **`comet-hook-router`** 作为统一的 PreToolUse 路由守卫常驻，按当前选中的工作流（Native 或 Classic）拦截越界写入，在“提前写实现”发生之前就拦住。
 
 ## 关键命令与标志
 
 下表汇总最常用的子命令和标志。完整含义见各命令的专属页面。
 
-| 命令            | 常用调用                                          | 说明                                                               |
-| --------------- | ------------------------------------------------- | ------------------------------------------------------------------ |
-| `comet state`   | `select <change>` / `current` / `clear-selection` | 多个 active change 时绑定、查看或清除当前工作目标                  |
-| `comet state`   | `transition <change> <event>`                     | 触发状态事件，如 `open-complete`、`design-complete`、`verify-pass` |
-| `comet state`   | `record-check <change> <build\|verify> ...`       | 记录真实执行的自定义项目命令与退出结果                             |
-| `comet state`   | `next <change>`                                   | 输出 `NEXT: auto\|manual\|done`、`SKILL:` 和提示                   |
-| `comet guard`   | `<change> <phase> [--apply]`                      | 检查阶段条件；`--apply` 只在全部通过后推进                         |
-| `comet handoff` | `<change> design --write [--full]`                | 报告交接来源；`--full` 按需生成原文阅读视图                        |
-| `comet archive` | `<change> [--dry-run]`                            | 执行或预览归档                                                     |
+| 命令 | 常用调用 | 说明 |
+| --- | --- | --- |
+| `comet state` | `init <change> <workflow> --select` / `select <change>` / `current` / `clear-selection` | 创建、绑定、查看或清除当前工作目标 |
+| `comet state` | `next <change> [--details] [--continue]` | 读取下一步动作与 Run 句柄；`--continue` 推进已就绪的内部步骤 |
+| `comet state` | `propose-*` / `decide-*` / `complete-build` / `complete-delivery` | 默认 SDK 模式下的提案、用户审批、构建完成与交付校验 |
+| `comet state` | `transition <change> <event>` / `record-check <change> <build\|verify> ...` | 兼容模式（Compat）下的状态事件触发与命令检查记录 |
+| `comet guard` | `<change> <phase> [--design-doc\|--checks\|--report] [--apply]` | 检查阶段条件与平台检查报告；`--apply` 只在全部通过后推进 |
+| `comet handoff` | `<change> design --write [--full]` | 报告交接来源；`--full` 按需生成原文阅读视图 |
+| `comet archive` | `<change> [--dry-run\|--recover]` | 预览、执行归档或恢复中断的 SDK 归档 |
 
 <Warning>
   <code>COMET_FORCE_PHASE=1</code>{' '}
-  会绕过状态机的证据检查，只用于修复损坏的状态，不要当作常规推进手段。正常推进由 Agent 调用{' '}
-  <code>comet state transition</code> 或 <code>comet guard --apply</code> 完成。
+  会绕过状态机的证据检查，只用于修复损坏的旧版兼容状态，不要当作常规推进手段。正常推进由 Agent 调用{' '}
+  <code>comet state</code> 或 <code>comet guard --apply</code> 完成。
 </Warning>
 
-## 状态文件的三层拆分
+## 状态存储结构：SDK 与旧版兼容模式
 
-0.4.0-beta.1 把每个 change 的状态从单一文件拆成了三份，各司其职：
+### 默认 SDK 模式（新建 Classic change）
 
-| 文件                        | 归属       | 内容                                                                |
-| --------------------------- | ---------- | ------------------------------------------------------------------- |
-| `.comet.yaml`               | 用户可读   | 工作流状态字段（`workflow`/`phase`/`build_mode` 等）+ `run_id` 链接 |
-| `.comet/run-state.json`     | 机器管理   | 运行态检查点：当前步骤、迭代、待处理动作、快照引用                  |
-| `.comet/state-events.jsonl` | 追加式审计 | 成功转移的完整记录：event、source、from/to 状态、字段 effects       |
+新建的 Classic change（Git 仓库默认使用 SDK）将可读进度与底层运行记录分开保存：
 
-- **`.comet.yaml` 保持 YAML 可读**，你可以直接看懂当前在哪个阶段；机器字段不再混在里面，避免手工误改。
+| 位置 | 归属 | 内容 |
+| --- | --- | --- |
+| `<classic-root>/changes/<name>/comet-state.yaml` | 仓库内可读状态 | 当前阶段、工作流模式、任务/审批摘要以及可跨设备恢复的检查点 |
+| `~/.comet/` 下的用户级工作区 Runtime 目录 | 共享 Runtime 维护 | 完整的 SDK Run、动作认领、审批提案哈希与证据记录 |
+
+`comet-state.yaml` 用于查看进度和跨设备恢复，不要手工编辑以绕过阶段检查。
+
+### 兼容模式（旧版 Compat 三层文件）
+
+历史 Compat change 及非 Git 仓库的文档归档使用项目内三层文件布局：
+
+| 文件 | 归属 | 内容 |
+| --- | --- | --- |
+| `.comet.yaml` | 仓库内可读状态 | 工作流状态字段（`workflow`/`phase`/`build_mode` 等）与 `run_id` 链接 |
+| `.comet/run-state.json` | 由 Comet 自动维护 | 运行态检查点：当前步骤、迭代、待处理动作、快照引用 |
+| `.comet/state-events.jsonl` | 追加式审计日志 | 成功转移的完整记录：event、source、from/to 状态、字段 effects |
+
 - **`.comet/run-state.json`** 由运行时一次性写入（先写临时文件、再重命名），`comet state set` 会拒绝直接写其中由 Comet 自动维护（machine-owned）的字段。
-- **`.comet/state-events.jsonl`** 只追加、不覆盖，由 `comet state transition`、`comet guard --apply` 和 `comet archive` 写入，给你一条可追溯的状态历史。
-
-旧 change（Run 字段还嵌在 `.comet.yaml` 里）在首次读取时会自动迁移到拆分结构，无需手动处理。
+- **`.comet/state-events.jsonl`** 只追加、不覆盖，由 `comet state transition`、`comet guard --apply` 和 `comet archive` 写入，提供可追溯的状态历史。
 
 ## 在哪里能看到运行时证据
 

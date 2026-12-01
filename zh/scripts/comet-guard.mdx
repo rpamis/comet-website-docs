@@ -11,26 +11,46 @@ description: "检查 open、design、build、verify 和 archive 阶段是否满�
 
 ## 基本形式
 
+通用语法：
+
 ```bash
-comet guard <change-name> <phase>
-comet guard <change-name> <phase> --apply
+comet guard <change-name> <open|design|build|verify|archive> [--apply]
 ```
 
-不带 `--apply` 时只检查，不改任何状态，你也可以在终端自己运行。带 `--apply` 时，检查通过后会调用 `comet state transition` 推进 phase；每个阶段结束时，阶段 Skill 调用的就是这个形式。
+新建的 Classic change（默认 SDK 模式）在各阶段传入对应的证据与审批参数：
+
+```bash
+# Design：校验设计提案、交接与 Design Doc；--apply 需携带匹配的审批哈希
+comet guard <change-name> design --design-doc <repo-relative-ref> [--apply --approval-hash <sha256>]
+
+# Build：校验任务完成状态与 Agent 平台检查报告
+comet guard <change-name> build [--apply --checks <checks-json-file> --session <builder-execution-ref>]
+
+# Verify：校验验证报告与平台检查报告
+comet guard <change-name> verify --report <repo-relative-ref> [--apply --checks <checks-json-file>]
+
+# Archive：校验已批准交付与当前 Verify 证据；--apply 执行预检和一次 OpenSpec 归档
+comet guard <change-name> archive [--apply]
+```
+
+不带 `--apply` 时只做只读预览，不推进阶段、不改任何状态，你也可以在终端自己运行。带 `--apply` 时，全部条件与报告校验通过后才会推进到下一阶段（旧版 Compat 模式下会触发对应的 `comet state transition`）。不要轮询 `guard` 查询状态，查看下一步请使用 `comet state next <change-name>`。
 
 ## 常见检查
 
-- open: proposal、design、tasks 和 delta spec 是否完整。
-- design: Design Doc 是否存在。
-- build: `build_mode`、`isolation`、`tdd_mode`、`review_mode` 等是否满足约束，并运行自动检测到的项目构建检查。
-- verify: 验证报告和验证结果是否可用。
-- archive: 是否已通过验证并完成最终确认。
+- **open**：`proposal.md`、`tasks.md` 及按需包含的 `design.md`、delta spec 是否完整。
+- **design**：Design Doc 是否存在；SDK 模式下还会核对当前提案、交接记录和用户审批哈希（`--approval-hash`）。
+- **build**：`build_mode`、`isolation`、`tdd_mode`、`review_mode` 及任务完成状态是否满足约束，并核对已提交的平台检查报告（SDK 用 `--checks` 与 `--session`，Compat 读最近一次 `record-check`）。
+- **verify**：验证报告（`--report`）与平台检查报告是否完整且通过；未通过或缺失报告不会推进 Run。
+- **archive**：是否已通过验证并完成用户归档与交付批准；SDK `--apply` 仅执行一次文件系统归档，Git 提交、推送和创建 PR 留在独立的交付动作中。
 
-## 构建检查
+## 构建与验证检查
 
-build 阶段不再读取 `build_command` 或 `verify_command` 配置字段。guard 会根据项目文件自动检测构建方式，例如 `package.json` 中的 `npm run build`、Maven 或 Cargo。
+无论默认 SDK 模式还是兼容模式（Compat），**`comet guard` 都不再自动推断或执行任何项目构建/测试命令**（不会自动调用 `npm run build`、Maven 或 Cargo），也不再读取 `build_command` 或 `verify_command` 配置字段（如果旧状态文件仍保留这两个字段，会被当作未知字段拒绝）。
 
-如果 change 的 `.comet.yaml` 里仍然保留 `build_command` / `verify_command`，guard 会把它们当作未知字段拒绝。需要固定团队级验证命令时，建议放进项目自己的脚本。无法自动推断入口时，由 Agent 或 CI 脚本先实际运行命令，再通过 `comet state record-check` 记录证据；guard 会核对这份记录。
+实际构建和测试由 Agent 平台工具（或 CI 脚本）直接执行，超时、取消和进程清理均由执行环境负责，再按模式把结果交给 Comet 校验：
+
+- **默认 SDK 模式**：将实际运行的命令与结果写入 JSON 文件，在 `comet guard <change-name> build --apply --checks <file>`、`comet state complete-build <change-name> --checks <file>` 或 `comet guard <change-name> verify --report <ref> --apply --checks <file>` 中提交。
+- **兼容模式（Compat）**：执行完命令后调用 `comet state record-check <change-name> <build|verify> --command ... --exit-code ...` 记录结果，`guard` 只核对本轮 Run 与当前阶段的最新记录。
 
 <Warning>
   guard 失败时不要直接改状态绕过。先补齐缺失的证据，或回到对应阶段。

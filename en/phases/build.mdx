@@ -3,7 +3,7 @@ title: 'build Phase'
 description: 'Understand how Classic build creates an implementation plan, selects execution modes, and completes tasks one by one.'
 ---
 
-The build stage first creates an implementation plan. You then select execution, TDD, and review modes. The workflow implements and checks each task, records spec updates, and captures debugging results.
+The build stage first confirms any missing or updated execution mode, TDD strategy, and review mode with you, then drafts the implementation plan. Once the plan is written, execution continues directly by default (or pauses on request if you want to switch models), implementing and testing each task while recording spec updates and debugging evidence.
 
 <Tip>
   In normal use you only need <code>/comet</code>. When the project uses Classic, Comet reads the
@@ -13,7 +13,7 @@ The build stage first creates an implementation plan. You then select execution,
   <a href="#how-this-phase-is-triggered">How this phase is triggered</a>.
 </Tip>
 
-## How is this stage triggered
+## How this phase is triggered
 
 `/comet-build` is commonly connected automatically by `/comet-classic`.
 
@@ -37,21 +37,21 @@ The build phase has two pause points, numbered 6 and 7 across the ten pause poin
 
 ```mermaid
 flowchart TD
-    Entry["Entry status verification"] --> S1["The sub-agent writes the implementation plan <br/> (fails and drops back to the main session)"]
-    S1 --> Stop2["Pause Point 6: plan-ready pause <br/> Continue/Pause switching models"]
-    Stop2 -->|continue| Stop3["Pause point 7: select execution + TDD + review<br/>together"]
-    Stop2 -->|pause to switch models| PauseDone["Pause now and resume later"]
-    Stop3 --> Exec["Execute each task in build_mode"]
+    Entry["Entry status verification"] --> Stop2["Pause point 6: build joint decision<br/>confirm execution mode, TDD, and review before planning"]
+    Stop2 --> S1["Draft implementation plan<br/>(sub-agent first, fallback to main session)"]
+    S1 --> PlanPause{"Did user request a pause after plan?"}
+    PlanPause -->|No (default continue)| Exec["Execute each task in build_mode"]
+    PlanPause -->|Yes| PauseDone["Record plan-ready and pause session"]
     Exec --> Debug{"Crash/Test failure/build failure?"}
     Debug -->|yes| DebugGate["Load systematic-debugging<br/>to locate the root cause before fixing it"]
     DebugGate --> Exec
     Debug -->|no| SpecUpd{"Need to change the spec?"}
-    SpecUpd -->|medium/large| SpecPause["Pause point: confirm the spec update"]
-    SpecUpd -->|small/none| TaskLoop["Check task + commit + next task"]
+    SpecUpd -->|medium/large or scope expansion| SpecPause["Pause point 7: confirm spec update or split"]
+    SpecUpd -->|small/none| TaskLoop["Main session verifies check-off + save code per policy + next task"]
     SpecPause --> TaskLoop
     TaskLoop --> Done{"All done?"}
     Done -->|no| Exec
-    Done -->|yes| Exit["comet guard <name> build --apply<br/>advances to Verify"]
+    Done -->|yes| Exit["Run complete-build (SDK) or guard build --apply (Compat)<br/>advance to verify"]
 ```
 
 <p align="center">
@@ -63,88 +63,88 @@ flowchart TD
 </p>
 
 <p align="center">
-  During the build phase, the plan is broken down into task cards, which are executed one by one,
-  debugged, checked, and the submission evidence is left
+  During the build phase, the plan is broken down into task cards, executed one by one,
+  debugged, verified, and backed by test evidence
 </p>
 
 ### Step 0: Check entry state
 
-The Agent verifies entry state in the background (`comet state check <name> build`), reads `base-ref`, and checks the plan to find the first unfinished task. Build is idempotent: a task that is already committed is not committed again.
+The Agent verifies entry state in the background (`comet state check <name> build`), reads `base-ref`, and checks the plan to find the first unfinished task. Build is idempotent: a task that is already verified is not duplicated.
 
-### Step 1: Draft the implementation plan
+### Pause point 6: Build joint decision (before planning)
 
-Comet dispatches a background sub-agent to load `writing-plans` and draft the plan, which keeps the main session context free. If the sub-agent cannot start, Comet falls back to drafting in the main session. The plan frontmatter must contain:
+On entering build and before drafting the implementation plan, if execution mode, TDD strategy, or review strictness is missing or needs adjustment, Comet asks for all three settings **in one panel** (workspace isolation was already fixed at pause point 3 in open and is not asked again here; `isolation` and `bound_branch` are checked for match only, and Comet never switches directories on its own):
 
-```yaml
----
-change: <change-name>
-design-doc: docs/superpowers/specs/...-design.md
-base-ref: <git rev-parse HEAD> # The commit and verify before implementation are used to calculate the scale of the change
----
-```
-
-### Pause point 6: Build joint decision (plan-ready)
-
-After the plan is written, Comet **pauses for your decision**:
-
-| Option | Effect |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **A: Continue now** | Stay in the current model and go to Step 3 to select execution, TDD, and review modes |
-| **B: Pause to switch models** | Record `build_pause: plan-ready` and stop this `/comet-build` run. After switching models, resume with `/comet`, or call `/comet-build` directly |
-
-<Tip>
-  Option B exists to <strong>switch models</strong>: plan with one model, for example, and implement
-  with a stronger coding model. On resume, Comet detects <code>build_pause: plan-ready</code> and the
-  existing plan, tells you the plan is ready, and clears the flag once you confirm.{' '}
-  <strong>It does not regenerate the plan</strong> and goes straight to mode selection.
-</Tip>
-
-### Pause point 7: Select the three execution modes at once
-
-After you confirm, Comet asks for the three execution settings **in one panel**, not as three separate questions. Workspace isolation is not one of them: pause point 3 in the open stage already fixed it. That choice is stored in `isolation`, the current branch of the execution directory is stored in `bound_branch`, and the build stage only checks that the directory and branch still match. It never switches directories on its own. When `branch` was chosen, the branch name was also confirmed in the open stage (hotfix and tweak default to `hotfix/YYYYMMDD/<name>` and `tweak/YYYYMMDD/<name>`).
-
-#### 1. Execution mode (build_mode)
+#### 1. Execution mode (`build_mode`)
 
 | Option | Explanation | Recommended when |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| **A: `subagent-driven-development`** | The main session coordinates only; background sub-agents implement each task in isolation, and `review_mode` drives review | 3 or more tasks, or high complexity |
-| **B: `executing-plans`** | Lightweight: implement tasks in order in the main session, with no sub-agent setup | 2 or fewer tasks, no cross-module dependencies, or the hotfix path |
-| `direct` | Direct implementation | Only for hotfix and tweak by default; the full workflow requires `direct_override: true` |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| **`subagent-driven-development`** | The main session coordinates and verifies; background implementation sub-agents implement and self-test each task, and independent read-only review agents run per `review_mode` | 3 or more tasks, or high complexity |
+| **`executing-plans`** | Lightweight: implement tasks in order in the main session, with no sub-agent setup | 1–2 small tasks, no cross-module dependencies |
+| **`autonomous`** | Autonomously drives full implementation and review according to the confirmed plan and configuration (in the full workflow, `review_mode` must be `standard` or `thorough`; `off` is disallowed) | Multi-task changes where you want continuous autonomous progress |
+| `direct` | Direct implementation | Default for hotfix and tweak; the full workflow requires `direct_override: true` |
 
 <Warning>
   <code>subagent-driven-development</code> requires real background scheduling on the platform.
   Without it, Comet pauses so you can choose <code>executing-plans</code>. The full workflow cannot
-  use <code>direct</code> unless you set <code>direct_override: true</code>.
+  use <code>direct</code> unless you set <code>direct_override: true</code>, and cannot pair{' '}
+  <code>autonomous</code> with <code>review_mode: off</code>.
 </Warning>
 
-#### 2. TDD mode (tdd_mode)
+#### 2. TDD mode (`tdd_mode`)
 
 | Option | Explanation |
 | --------- | --------------------------------------------------------------------------------------------------------------------------- |
 | **`tdd`** | Write a failing test for each task first, then red-green-refactor (**recommended** for business logic, new features, and API work) |
-| `direct`  | Direct implementation without mandatory TDD (default for hotfix and tweak) |
+| `direct`  | Direct implementation without mandatory TDD, while still providing relevant tests and regression evidence (default for hotfix and tweak) |
 
-#### 3. Review mode (review_mode)
+#### 3. Review mode (`review_mode`)
 
 | Option | Explanation | Recommended when |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `off`          | No automatic review                                                                                                                                               | Documents, configuration, copywriting, small low-risk changes |
+| `off`          | No automatic review (disallowed when full workflow selects `autonomous`) | Documents, configuration, copywriting, small low-risk changes |
 | **`standard`** | No reviewer per task by default; one is dispatched only when a task hits a risk signal. The final comprehensive review runs in the verify phase | **Default recommendation**; most changes |
-| `thorough`     | A reviewer (spec and quality) is dispatched for every task. The final comprehensive review runs in the verify phase                                              | High risk, multi-module, architecture, or security work |
+| `thorough`     | A reviewer (spec and quality) is dispatched for every task. The final comprehensive review runs in the verify phase | High risk, multi-module, architecture, or security work |
 
 For details, see [code review mechanism](/en/concepts/review-mode).
 
-### Step 3: Execute task by task
+### Step 1: Draft the implementation plan
 
-Comet then executes according to `build_mode`. The two execution modes dispatch work differently:
+After configuration is confirmed, Comet dispatches a background sub-agent to load `writing-plans` and draft the plan, keeping the main session context free. If the sub-agent cannot start, Comet falls back to drafting in the main session. The plan frontmatter must contain:
 
-| Dimension | `executing-plans` | `subagent-driven-development` |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Who writes the code | The main session writes code directly | The main session **coordinates only**; background sub-agents write the code, and the main session is not allowed to write code itself |
-| Task advancement | Tasks run in order, one check-off at a time | Each task gets a fresh sub-agent. Once a task passes its checks, Comet starts the next task automatically |
-| Review | Intensity follows `review_mode` (standard = no whole-change review inside build; thorough = a segmented review every 3 tasks). The final comprehensive review runs in verify | Task-level reviewers and repair agents are dispatched according to `review_mode` (thorough = every task; standard = risky tasks only) |
-| Model selection | The main session runs everything | Every dispatch specifies a model explicitly, so implementer, fixer, and reviewer can use different tiers |
-| Progress visibility | Visible directly in the conversation | Progress is tracked in `.comet/subagent-progress.md` |
+```yaml
+---
+change: <change-name>
+design-doc: <classic-root>/changes/<name>/design.md  # docs/superpowers/specs/...-design.md when a standalone doc is configured
+base-ref: <git rev-parse HEAD> # Baseline commit before implementation; verify uses it to assess change scale
+---
+```
+
+Once the plan is written, execution **continues directly by default** without a second interrupting prompt. If you want to plan with a stronger model and implement with a cost-effective model, explicitly ask to pause after plan generation:
+
+| Option | Effect |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Default: continue immediately** | Keep `build_pause: null` and enter code implementation directly with the confirmed configuration |
+| **On request: pause after plan** | Record `build_pause: plan-ready` and pause this session; after switching models, resume with `/comet` and Comet continues directly with the confirmed plan and configuration without re-asking |
+
+<Tip>
+  Pausing on request is designed for <strong>planning with a stronger model and implementing with a
+  cost-effective model</strong>. On resume, Comet recognizes <code>plan-ready</code>,{' '}
+  <strong>neither regenerates the plan nor re-asks your settings</strong>, and enters implementation
+  directly.
+</Tip>
+
+### Step 2: Execute task by task
+
+Comet executes according to `build_mode`:
+
+| Dimension | `executing-plans` | `subagent-driven-development` | `autonomous` |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Who writes the code | The main session writes code sequentially | The main session **coordinates and verifies only**; background implementation sub-agents write the code | Autonomously drives full implementation per the confirmed plan and configuration |
+| Task advancement | Tasks run in order, one check-off at a time | Each task gets a fresh implementation sub-agent; once a task passes verification, Comet starts the next task automatically without interrupting you | Continuously advances all tasks autonomously, reducing mid-run interruptions |
+| Review | `standard` runs no whole-change review inside build; `thorough` runs segmented reviews along independently verifiable result and risk boundaries (not a fixed task count). The final comprehensive review runs in verify | Independent read-only task reviewers and fix agents are dispatched per `review_mode` (`thorough` = every task; `standard` = risky tasks only) | Full workflow must pair with `standard` or `thorough` review |
+| Model selection | The main session runs everything | **Every dispatch specifies an appropriate model explicitly** | Scheduled by session and task risk |
+| Progress visibility | Visible directly in the conversation | Main session calls `comet state checkpoint` to write `coordination.json`, from which Runtime auto-generates `subagent-progress.md` | Tracked via state file, `tasks.md`, and check evidence |
 
 <Tip>
   With <code>subagent-driven-development</code>, Comet <strong>starts the next task
@@ -203,27 +203,26 @@ When execution reveals that the spec needs to change, handle it according to the
 | -------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | Small    | Missing acceptance scenarios or boundary conditions                              | Edit the delta spec and `design.md` directly, and append tasks |
 | Medium   | Interface changes, new components, or changes in data flow                 | **Pause for your confirmation**, then load `brainstorming` to update the Design Doc and delta spec |
-| Large    | A brand-new capability                                                             | **Pause and propose a split**; create a new change through `/comet-open` (`/opsx:new` cannot be used) |
-| Over 50% | New tasks exceed half of the initial task list | **Pause point 7**: split into a new change, or expand the scope of the current change |
+| Large / Scope expansion | Material requirement expansion, public behavior or acceptance-criteria changes, or an independently deliverable new capability | **Pause point 7**: split into a new change through `/comet-open`, or expand the scope of the current change (simply splitting tasks or adding task items does not trigger a pause) |
 
-### Step 5: Verify and commit
+### Step 5: Verify check-off and save progress
 
-For each task: implement according to `build_mode` → review according to `review_mode` (if enabled) → **main session verifies and checks off** `tasks.md` → commit. Task check-off validation runs automatically in the background; the task text must match exactly one unchecked item, and if check-off fails, the Agent does not start the next task.
+For each task: implement according to `build_mode` → review according to `review_mode` (if enabled) → **main session verifies and checks off** `tasks.md` → save progress according to the project's commit policy. Task check-off validation runs automatically in the background; if check-off fails, the Agent does not start the next task.
 
 ### Exit
 
-After every task is checked off and the project build passes, the Agent runs the phase guard in the background to advance the state machine to `phase: verify` and set `verify_result: pending`.
+After every task is checked off and the project build and tests pass, the Agent submits check results and advances state in the background to `phase: verify` and `verify_result: pending`.
 
 <Accordion title="Background Agent command reference">
 
 ```bash
-# Verify entry state for build
-comet state check <change-name> build
+# Verify and check off a single task (public CLI)
+comet state task-complete <change-name> <task-id>
 
-# Validate check-off for a single task
-comet state task-checkoff "$PLAN_FILE" "$PLAN_TASK_TEXT"
+# Default SDK mode: submit build/test check results and advance to verify
+comet state complete-build <change-name> --session <session-ref> --checks <checks.json>
 
-# Run the phase guard after all tasks complete and advance to verify
+# Legacy Compat mode command
 comet guard <change-name> build --apply
 ```
 
@@ -235,39 +234,39 @@ comet guard <change-name> build --apply
 
 | Skill | Purpose | When it is used |
 | ----------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `writing-plans`               | Draft the implementation plan               | Step 1, run by a sub-agent first, with fallback to the main session |
-| `executing-plans`             | Lightweight sequential execution                    | Step 3, when `build_mode: executing-plans` |
-| `subagent-driven-development` | Sub-agent-driven execution                    | Step 3, when `build_mode: subagent-driven-development` |
-| `test-driven-development`     | Enforced TDD                                    | Step 3, when `tdd_mode: tdd` |
-| `requesting-code-review`      | Code review entry point                    | Step 3, when `review_mode` is `standard` or `thorough` (in executing-plans mode it follows `review_mode`; in subagent mode it follows the per-task reviewers) |
-| `systematic-debugging`        | Root-cause debugging                            | Step 3b, loaded when a crash, test failure, or build failure occurs |
-| `dispatching-parallel-agents` | Parallel troubleshooting | Step 3b, loaded for 3 or more independent failures (troubleshooting only; fixes stay serial) |
-| `brainstorming`               | Medium-scale spec updates                      | Step 4, when interfaces, components, or data flows change |
+| `writing-plans`               | Draft the implementation plan               | After confirming execution settings, run by a sub-agent first, with fallback to the main session |
+| `executing-plans`             | Lightweight sequential execution                    | When `build_mode: executing-plans` |
+| `subagent-driven-development` | Sub-agent-driven execution                    | When `build_mode: subagent-driven-development` |
+| `test-driven-development`     | Enforced TDD                                    | When `tdd_mode: tdd` |
+| `requesting-code-review`      | Code review entry point                    | When `review_mode` is `standard` or `thorough` (in executing-plans mode it follows `review_mode`; in subagent mode it follows the per-task reviewers) |
+| `systematic-debugging`        | Root-cause debugging                            | Loaded when a crash, test failure, or build failure occurs |
+| `dispatching-parallel-agents` | Parallel troubleshooting | Loaded for 3 or more independent failures (troubleshooting only; fixes stay serial) |
+| `brainstorming`               | Medium-scale spec updates                      | When interfaces, components, or data flows change |
 
 ### Artifacts
 
 | Artifact | Location | Description |
 | ---------------------- | ------------------------------------------------ | ------------------------------------------------------- |
 | Implementation plan    | `docs/superpowers/plans/YYYY-MM-DD-<feature>.md` | Contains `change`/`design-doc`/`base-ref` frontmatter |
-| Sub-agent progress   | `.comet/subagent-progress.md`                    | Sub-agent checkpoint (subagent mode only)    |
+| Sub-agent progress   | Runtime-generated `subagent-progress.md` (legacy Compat: `.comet/subagent-progress.md`) | Sub-agent checkpoint (subagent mode only) |
 | Checked `tasks.md` items | `tasks.md`                                       | `- [ ]` → `- [x]`                                       |
-| Code changes      | Repository code                                  | Committed to the isolated branch or worktree |
+| Code changes      | Repository code                                  | Saved on the isolated branch or worktree |
 
 ## Exit conditions (phase guard)
 
 - Every task in `tasks.md` is checked off.
-- The code is committed.
+- The code is saved per project commit policy.
 - The project build and test commands have been run explicitly and pass; do not rely on the guard's guess.
 - `isolation` is `current`, `branch`, or `worktree`, and the current Git branch matches `bound_branch`.
 - `build_mode` is selected (subagent mode also requires `subagent_dispatch: confirmed`).
 - `tdd_mode` is selected.
-- `review_mode` is selected (for `thorough`, segmented reviews have run every 3 tasks and CRITICAL/IMPORTANT findings are fixed, or acceptance reasons are recorded for anything below CRITICAL; for `standard` and `off`, the corresponding reasons are recorded).
+- `review_mode` is selected (`autonomous` in full workflow disallows `off`; for `thorough`, segmented reviews have run along result/risk boundaries and CRITICAL/IMPORTANT findings are fixed, or acceptance reasons are recorded for anything below CRITICAL; for `standard` and `off`, the corresponding reasons are recorded).
 
-The guard detects the project build entry automatically (`npm run build`, Maven, Cargo, and so on) and treats failed output as evidence. `.comet.yaml` and the repository root configuration no longer accept `build_command` or `verify_command`. When a team needs a fixed verification process, put it in the project's own build script.
+The guard detects the project build entry automatically (`npm run build`, Maven, Cargo, and so on) and treats failed output as evidence. `comet-state.yaml` (legacy `.comet.yaml`) and the repository root configuration no longer accept `build_command` or `verify_command`. When a team needs a fixed verification process, put it in the project's own build script.
 
 ### Resuming
 
-Build is idempotent. On resume, Comet scans `tasks.md` for the first unfinished item (`- [ ]`). For `build_pause: plan-ready`, see [pause point 6](#pause-point-6-build-joint-decision-plan-ready). After context compression, the Agent runs `comet state check <name> build --recover` to restore context. In subagent mode, the Agent rereads `.comet/subagent-progress.md` to recover the current task and review round and does not implement tasks directly in the main session. If a `full` workflow stopped at plan-ready, confirm the existing workspace binding first, then complete or confirm `build_mode`, `tdd_mode`, and `review_mode`.
+Build is idempotent. On resume, Comet scans `tasks.md` for the first unfinished item (`- [ ]`). For `build_pause: plan-ready`, see [pause point 6](#pause-point-6-build-joint-decision-before-planning). After context compression, the Agent runs `comet state check <name> build --recover` to restore context. In subagent mode, the Agent rereads the Runtime-generated `subagent-progress.md` to recover the current task and review round and does not implement tasks directly in the main session. If a `full` workflow stopped at `plan-ready` with all settings confirmed, resuming uses the confirmed plan and settings directly without re-asking; if settings are missing, confirm `build_mode`, `tdd_mode`, and `review_mode` first.
 
 ### Recommended path
 

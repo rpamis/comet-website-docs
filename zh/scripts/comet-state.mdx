@@ -1,9 +1,9 @@
 ---
 title: "comet state"
-description: "选择当前 change，读取和转换 .comet.yaml，记录命令证据，并解析下一步 Skill。"
+description: "选择当前 change，读写 Classic 状态、提交 SDK 提案与验收交付记录，并解析下一步动作。"
 ---
 
-`comet state` 是 Classic 状态的公开命令，接口保持稳定。它负责选择当前 change、读写 `.comet.yaml` 状态、记录命令证据和解析下一步。日常使用 `/comet` 时，这些操作由 Agent 在后台完成。
+`comet state` 是 Classic 状态的公开命令，接口保持稳定。它负责选择当前 change、读写 `comet-state.yaml`（历史兼容 `.comet.yaml`）、在 SDK 模式下处理提案/审批/任务与交付收尾，以及解析下一步动作。日常使用 `/comet` 时，这些操作由 Agent 在后台完成。
 
 <Note>
   本页命令由 Agent 在后台调用，你不需要手动运行。日常开发只需在对话中输入 <code>/comet</code> 提需求、回答 Agent 的提问，或说“继续”。本页供你在终端排查问题、编写脚本或接入其他 Agent 平台时查阅。
@@ -12,48 +12,86 @@ description: "选择当前 change，读取和转换 .comet.yaml，记录命令�
 只有下面几种情况会用到它：
 
 - 多个 active change 并存，需要指定接下来写入属于哪个 change；
-- 在 CI 中记录命令证据（record-check）供守卫检查；
-- 状态机推进被拒，需要查看字段或按提示补齐决策。
+- 查看当前 Run 的下一步动作（`next`）或排查阶段入口条件（`check`）；
+- 状态机推进被拒，需要查看字段、核对任务进度或按提示补齐决策与检查报告。
 
 ## 选择当前 change
 
 多个 active change 共存时，Agent 会在开始新的工作目标前选择当前 change，并按需查看或清除选择：
 
 ```bash
-comet state select <change-name>
+comet state select <change-name> [--details]
 comet state current
 comet state clear-selection
+comet state rebind <change-name>
 ```
 
-选择记录会绑定当前 branch/worktree。切换分支、worktree，或目标 change 已归档后，旧选择会被视为失效，源码写入守卫会要求重新选择。只有一个 active change 时可以自动归属；多个 change 时不会猜测。
+选择记录会绑定当前 branch/worktree。切换分支、worktree，或目标 change 已归档后，旧选择会被视为失效，源码写入守卫会要求重新选择；需要把空闲 change 绑定到当前分支时使用 `rebind`。只有一个 active change 时可以自动归属；多个 change 时不会猜测。
 
-## 常见操作
+## 默认 SDK 模式核心命令
 
-每个阶段结束时，Agent 用 `transition` 推进状态，再用 `next` 解析下一步：
+在 Git 仓库中，`comet state init` 默认创建 SDK 管理的 Classic change（状态文件为 `comet-state.yaml`）。核心子命令如下：
+
+| 分类 | 子命令与常用参数 | 说明 |
+| --- | --- | --- |
+| 初始化与诊断 | `init <name> <full\|hotfix\|tweak> [--isolation current\|branch\|worktree] [--select]` | 创建 Classic change 并可选立即设为当前选中 |
+| 下一步与恢复 | `next <name> [--details] [--continue] [--json]` | 查看下一步动作与 Run 句柄；`--continue` 自动执行已记录的内部步骤 |
+| 入口检查与元数据 | `check <name> <phase> [--recover] [--details]` / `artifacts <name>` / `scale <name>` / `restore <name> --confirmed` | 检查阶段入口与 OpenSpec 产物依赖，或确认后从检查点恢复复制过来的 SDK Run |
+| 任务与计划 | `tasks <name> [--assign-ids]` / `task-complete <name> <task-id> --expect <rev>` / `sync-plan <name>` / `checkpoint <name> [--file <json>]` | 分配稳定任务 ID、核验并勾选任务完成、同步旧版计划复选框、记录协作检查点 |
+| Design 提案与审批 | `propose-design` / `decide-design` / `complete-design` / `revise-design` | 记录设计提案、提交用户决定（`--proposal-hash`）、登记 Design Doc 或按版本号修订设计 |
+| Build 配置、计划与完成 | `propose-build --file <json>` / `decide-build` / `submit-plan --plan <ref> [--pause]` / `continue-plan` / `revise-plan` / `complete-build <name> --checks <file>` / `continue-build` / `continue-work` | 确认执行配置、提交实施计划（`--pause` 对应 `plan-ready` 暂停）、携带平台检查报告完成 Build，或从保留现场继续失败任务 |
+| Hotfix / Tweak 升级 | `propose-escalation` / `decide-escalation --choice <continue\|upgrade>` | 记录范围升级原因并提交用户决定 |
+| Verify 失败与重开 | `transition <name> verify-fail --reason <text>` / `reopen-verification --expected-revision <n>` | 记录验收失败原因，或在归档前取消未执行归档并重开 Verify |
+| Archive 与交付 | `propose-archive` / `decide-archive --choice <local\|push\|pr\|reverify\|later>` / `complete-delivery <name> --commit <sha> [--pr-url <url>]` / `repair-archive` / `repair-delivery` / `decide-delivery-repair` | 提交归档与交付提案、记录用户批准、校验最终 Git 提交与远端/PR，或在归档/交付异常时执行修复 |
+
+常用示例：
 
 ```bash
+comet state init add-audit-log full --isolation branch --select
+comet state next add-audit-log --json
+comet state next add-audit-log --continue --json
+comet state tasks add-audit-log --assign-ids --json
+comet state task-complete add-audit-log T-001 --expect <revision>
+comet state complete-build add-audit-log --checks /tmp/build-checks.json
+comet state complete-delivery add-audit-log --commit <sha> --pr-url <url>
+```
+
+## 兼容模式（Compat）命令
+
+历史 Compat change 及非 Git 仓库的文档归档使用旧版事件转换与检查记录命令：
+
+```bash
+# 按事件推进阶段
 comet state transition <change-name> open-complete
 comet state transition <change-name> design-complete
 comet state transition <change-name> build-complete
 comet state transition <change-name> verify-pass
 comet state transition <change-name> verify-fail
-comet state next <change-name>
-```
 
-## 记录自定义项目命令证据
-
-项目无法从 npm、Maven 或 Cargo 自动推断 build/verify 命令时，由 Agent 或 CI 脚本先实际运行项目命令，再调用 `record-check` 记录退出结果：
-
-```bash
+# 记录 Agent 平台或 CI 实际执行的命令结果
 comet state record-check <change-name> build --command "make release" --exit-code 0
 comet state record-check <change-name> verify --command "./scripts/verify" --exit-code 0 --cwd packages/api
+
+# 读写字段、检查任务勾选或核对交付
+comet state get <change-name> phase workflow
+comet state set <change-name> verify_mode full
+comet state task-checkoff <file> <task-text>
+comet state delivery <change-name> --verify
 ```
 
-记录内容会绑定当前 Run、命令、工作目录和退出码，供 guard 检查。它不是跳过 build 或 verify 的开关；不要记录没有实际执行的命令。
+Comet 不再自动推断或执行 npm、Maven、Cargo 等项目构建命令。兼容模式下统一由 Agent 平台或 CI 先实际运行命令，再通过 `record-check` 记录命令、工作目录和退出码供 `guard` 检查；默认 SDK 模式则在 `complete-build` 或 `guard` 中通过 `--checks <file>` 提交平台检查报告。不要记录没有实际执行的命令。
 
 ## next 输出
 
-`next` 根据 `phase`、`workflow` 和 `auto_transition` 输出下一步，格式如下：
+### 默认 SDK 模式
+
+运行 `comet state next <change-name> --json` 时，输出包含恢复路径、项目配置、精简任务状态、当前 Run 句柄以及下一步 `nextAction`（加上 `--details` 会展开完整任务列表、检查点内容和完整 Run 历史）。
+
+加上 `--continue` 时，`comet state next <change-name> --continue --json` 只会执行已记录的 SDK 命令和授权内部步骤；遇到需要 Agent 执行代码/检查、等待用户决策、执行失败或存在未核对动作时立即停下并返回对应指引。
+
+### 兼容模式（Compat）
+
+文本模式下，`next` 根据 `phase`、`workflow` 和 `auto_transition` 输出下一步：
 
 ```text
 NEXT: auto
@@ -68,7 +106,7 @@ SKILL: comet-design
 
 ## 状态约束
 
-`comet state` 会拒绝非法状态转换，例如 full workflow 在缺少 build 必选字段时离开 build。它也会保护由 Comet 自动维护（machine-owned）的 Run 字段，避免手工误改。
+`comet state` 会拒绝非法状态转换，例如 full workflow 在缺少 build 必选字段或未通过平台检查时离开 build。它也会保护由 Comet 自动维护（machine-owned）的 Run 字段，避免手工误改。
 
 <Note>
   安装包仍包含 <code>comet-state.mjs</code> 兼容 launcher，但 Agent 指令、脚本集成或终端排障应优先使用 <code>comet state</code>。

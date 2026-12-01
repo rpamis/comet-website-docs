@@ -73,36 +73,37 @@ Standard status queries and diagnostics inspect only the current workspace and d
 
 ## Requirement-level Delta Spec merging and archive conflict handling
 
-In Native, each product capability's formal specification lives in `specs/<capability>/spec.md`. When modifying an existing capability, the change directory records requirement-level operations (`add`, `modify`, `remove`, `rename`) in `delta.yaml`, along with each target requirement's prior hash (`expected_hash`) and complete baseline snapshot (`base_requirements`).
+In Native, each product capability's formal specification lives in `specs/<capability>/spec.md`. When modifying an existing capability, the change directory records operations (`add`, `modify`, `remove`, `rename`) by Requirement ID in `delta.yaml`.
 
-This fine-grained design makes parallel archiving both safe and flexible:
+Parallel archiving across multiple changes follows these rules:
 
 ```mermaid
 flowchart LR
-  C1["Change A modifies authentication"] --> P{"Archive precheck: parallel changes and requirement hashes"}
-  C2["Change B modifies billing"] --> OK1["No conflict: archive independently"]
-  C3["Change C also modifies authentication"] --> P
-  P -->|"Independent requirement items"| RB["Safely rebase and merge using baseline snapshot"]
-  P -->|"Same requirement item or concurrent conflict"| ARB["Pause and list conflicts for manual archive ordering"]
-  ARB --> S1["First change confirms order and merges into canonical Spec"]
-  S1 --> S2["Later change reads latest Spec, syncs, re-verifies, and archives"]
+  C1["Change A modifies authentication"] --> OKA["First change merges directly into canonical Spec"]
+  C2["Change B modifies billing"] --> OKB["No conflict: archive independently"]
+  C3["Change C also modifies authentication"] --> P{"Later change Archive precheck: merge delta.yaml by Requirement ID"}
+  OKA -.->|"Updates canonical Spec"| P
+  P -->|"Disjoint Requirement IDs, no structural conflict"| OKC["Merge directly and complete Archive"]
+  P -->|"Structural conflict on same Requirement ID"| STOP["Pause Archive and list conflicting Requirement IDs"]
+  STOP --> SYNC["Pull latest canonical Spec, revise requirements, update delta.yaml and target Spec"]
+  SYNC --> REVERIFY["Pass verification again, then archive"]
 ```
 
 Three scenarios apply:
 
 1. **Modifying different capabilities** (for example, `authentication` and `billing`): Build, Verify, and Archive run independently in parallel; code merging follows standard Git workflows.
-2. **Modifying the same capability without semantic conflict**: Using requirement prior hashes and independence checks, the Runtime identifies non-overlapping requirement items and merges them safely.
-3. **Modifying the same requirement item or hitting a concurrent conflict**:
-   - Archive precheck detects the conflict early and pauses, listing conflicting parallel changes or specific Requirement IDs—**never overwriting the canonical Spec**;
-   - You decide in conversation which change archives first, and the Agent attaches `--serial-first <change-name>` in the background to confirm order and merge the first change into the canonical Spec;
-   - The later change pulls the latest canonical Spec, reconciles both intents using its `brief.md`, updates its target specification, runs the Runtime-provided sync action, re-runs affected verification against the new baseline, and then continues archiving.
+2. **Modifying the same capability on disjoint Requirement IDs**: The first change merges directly into the canonical Spec (no `--serial-first` flag is needed on the SDK path). If the later change touches non-overlapping Requirement IDs, Archive precheck confirms there is no structural conflict and merges it directly as well.
+3. **Hitting a structural conflict on the same Requirement ID**:
+   - When the later change runs Archive precheck, the Runtime detects the `delta.yaml` merge conflict against the current canonical Spec and pauses, listing the specific conflicting Requirement IDs—**never overwriting the canonical Spec**;
+   - Pull the latest canonical Spec, reconcile both intents using the current change's `brief.md`, and have the Agent initiate a requirement revision back to Shape to update `delta.yaml` and the target Spec and re-confirm;
+   - Adjust affected implementation code against the new baseline, pass Verify again, and then resume archiving.
 
 ## Requirement-scope consistency check before Archive
 
-Archive also verifies that the change's declared target Specs and acceptance criteria still match the baseline confirmed during Shape:
+Before archiving, the Agent compares the current documents against the confirmed plan to check for scope drift, while the Runtime Archive precheck verifies `archive-ready` status, confirms the target archive directory does not conflict, and checks that Specs and Deltas merge cleanly:
 
-- Internal code refactoring or implementation cleanup that leaves requirements unchanged archives normally.
-- Unconfirmed drift in target Spec scope or acceptance criteria returns the workflow to Shape for re-confirmation so formal specification changes never bypass your approval.
+- When only internal refactoring or implementation cleanup occurred and requirements remain unchanged, Archive proceeds normally.
+- When target Spec scope or acceptance criteria have changed, the Agent initiates a requirement revision (`--revise-requirements`) to return to Shape for re-confirmation so formal specification changes never bypass your approval.
 
 ## Decisions you make during parallel development
 
@@ -111,7 +112,7 @@ The Agent and Runtime handle routine branch creation, worktree handoff, binding 
 1. When proposing a new requirement, decide whether to create an independent change or split it with Supervisor Change;
 2. When the current directory already has uncommitted changes or an active change, choose `current`, `branch`, or `worktree`;
 3. When the branch or workspace disagrees with the binding record, decide whether to switch back to the original branch or rebind on the current branch;
-4. When multiple parallel changes modify the same capability Spec with conflicts, decide the archive order and review the later change's reconciled specification.
+4. When multiple parallel changes modify the same capability Spec and hit a structural conflict on the same Requirement ID, decide how the later change revises and reconciles against the latest canonical Spec.
 
 <Accordion title="Underlying commands for terminal troubleshooting (run automatically by the Agent in daily use)">
 

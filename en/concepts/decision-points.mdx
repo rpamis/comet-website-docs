@@ -26,7 +26,7 @@ A plain numbered list does not mean the workflow is degraded. It only reflects a
 Pause points are listed in stage order, and in the order they occur within a stage. A stage unlocks only after the last pause point of the previous stage is passed.
 
 <Note>
-Since 0.4.0-beta.5, Comet pauses only at **points that need a real decision from you**. The first three repairable failures, a single unambiguous next step, and operations that follow existing configuration run automatically without asking. When `auto_transition: false` prints `NEXT: manual`, Comet is returning terminal control only; **this is not a new decision point** and does not ask "Do you want to continue?"
+Comet pauses only at **points that need a real decision from you**. The first three repairable failures, a single unambiguous next step, and operations that follow existing configuration run automatically without asking. When `auto_transition: false` prints `NEXT: manual`, Comet is returning terminal control only; **this is not a new decision point** and does not ask "Do you want to continue?"
 </Note>
 
 ### 1. Routing stage
@@ -53,8 +53,8 @@ Since 0.4.0-beta.5, Comet pauses only at **points that need a real decision from
 
 | # | Pause point | What you decide |
 | ---- | -------------- | ----------------------------------------------------------------------------------------- |
-| 6    |build joint decision|After plan-ready: continue immediately or pause to switch models, and settle execution mode + TDD strategy + review strictness in one step|
-| 7    |Spec drift split|When new tasks exceed 50% of the initial task list, decide whether to split them into a new change|
+| 6    |build joint decision|Before writing the plan, confirm or fill in execution mode (including `autonomous`), TDD strategy, and review strictness in one step; after the plan is written, execution continues by default and pauses only if you request it|
+| 7    |Spec drift split|When coding reveals that requirements have materially expanded, public behavior or acceptance criteria have changed, or an independently deliverable new feature has emerged, decide whether to split into a new change|
 
 ### 5. verify stage
 
@@ -94,7 +94,7 @@ Since 0.4.0-beta.5, Comet pauses only at **points that need a real decision from
 |What you decide|Which active change to continue with, whether to create a new change, and which item of a batch to start first|
 |What you see|The active change list, the batch task list, and the branch status of each item|
 
-Comet pauses only when there is real ambiguity. When exactly one active change is clearly relevant, it recommends resuming that change.
+Comet pauses only when there is ambiguity. In a new session, even if only one active change exists in the workspace, Comet asks you to confirm before resuming when matching only semantically without an explicit name or continuation request; explicit naming or continuing in the same session resumes directly.
 
 ### 2 — PRD split pre-check (open stage)
 
@@ -118,27 +118,27 @@ No artifact is written before you confirm the split. Each split item must pass b
 
 | Attribute | Details |
 | ---- | -------------------------------------------------------------------------------------------------- |
-|When it triggers|After a Classic change is created and before the OpenSpec artifacts and `.comet.yaml` are generated (it cannot be deferred to the build stage)|
+|When it triggers|**Before** creating the OpenSpec change and state file (`comet-state.yaml`) (cannot be deferred to the build stage)|
 |What you decide|The isolation mode: the current workspace (`current`), a new Git branch (`branch`), or a separate Git worktree|
 |What you see|A comparison of the three isolation modes, with the scenarios each one suits|
 
-When your request already states that work should run in parallel, Comet uses worktree isolation directly without asking again. Otherwise it presents all three options at once.
+When the current workspace is clean, has no branch conflicts, and no parallel work is requested, Comet uses `current` directly; when your request explicitly expresses parallel work, Comet uses `worktree` isolation directly; in other cases where isolation needs to be chosen, it presents all three options at once.
 
 ### 4 — Spec review (open stage)
 
 | Attribute | Details |
 | ---- | ------------------------------------------------------------------------------------------------- |
-|When it triggers|proposal / design / tasks are drafted and pass the integrity check|
-|What you decide|Whether the change name, business scope, and the three documents meet expectations|
-|What you see|proposal (background and objective), design (technical choices), tasks (work items and key points), and the standard English identifiers Comet derives|
+|When it triggers|proposal / design (on demand) / tasks core spec documents are drafted and pass the integrity check|
+|What you decide|Whether the change name, business scope, and spec documents meet expectations|
+|What you see|proposal (background and objective), design (technical choices, on demand), tasks (work items and key points), and the standard English identifiers Comet derives|
 
 | Option | Effect |
 | ------------------ | ------------------ |
-|Confirm and continue|The phase guard lets the workflow proceed to design|
+|Confirm and continue|The phase guard lets the workflow proceed to the next stage|
 |Needs adjustment|Comet revises the documents from your feedback and presents them again|
 
 <Note>
-Since 0.4.0-beta.5, requirement clarification and naming early in the open stage are **non-blocking** by default. When the objective and the name are clear, the workflow continues without stopping to confirm intermediate drafts, and this pause point performs the single final review. Comet asks a joint question only when the change identity involves a mutually exclusive choice, such as whether to reuse an existing change.
+Requirement clarification and naming early in the open stage are **non-blocking** by default. When the objective and the name are clear, the workflow continues without stopping to confirm intermediate drafts, and this pause point performs the single final review. Comet asks a joint question only when the change identity involves a mutually exclusive choice, such as whether to reuse an existing change.
 </Note>
 
 ### 5 — Design confirmation (design stage)
@@ -158,30 +158,33 @@ Before you confirm, Comet does not write the Design Doc, does not write state, a
 
 ### 6 — build joint decision (build stage)
 
-After the implementation plan is drafted, one joint decision panel settles all execution settings at once:
+On entering the build stage and before drafting the implementation plan, if execution mode, TDD, or review settings are missing or need adjustment, one joint decision panel settles all execution settings at once:
 
 | Attribute | Details |
 | ---- | -------------------------------------------------------------------------------------------- |
-|When it triggers|After the implementation plan is written to a file|
-|What you decide|Continue executing immediately or pause to switch models, plus execution mode, TDD strategy, and review strictness|
-|What you see|The plan-ready prompt and Comet's recommended value for each setting|
+|When it triggers|On entering the build stage, **before** drafting the implementation plan (`writing-plans`)|
+|What you decide|Confirm or fill in execution mode (including `autonomous`), TDD strategy, and review strictness in one step, and whether to pause after the plan is written|
+|What you see|Comet's recommended value, explanation, and project defaults for each setting|
 
-#### plan-ready action
+#### Continuing or pausing after plan generation (`plan-ready`)
+
+After configuration is confirmed, the Agent drafts the implementation plan; once written, execution **continues directly by default** without a second interrupting prompt. If you want to switch models or continue later, explicitly request a pause after the plan is written:
 
 | Option | Effect |
 | --------------- | ------------------------------------------------------ |
-|A: Continue now|Set `build_pause: null` and start implementing|
-|B: Pause to switch models|Set `build_pause: plan-ready`, stop the session, and resume later|
+|Default: continue immediately after plan|Set `build_pause: null` and enter implementation as soon as the plan is generated|
+|On request: pause after plan|Set `build_pause: plan-ready` and pause the session; resuming continues directly with the confirmed plan and configuration without re-asking|
 
-Comet **supports planning with a stronger model and implementing with a lighter one**. After the plan is ready, you can pause, switch models or machines, and continue.
+Comet **supports planning with a stronger model and implementing with a lighter one**; when you want to switch models or machines, simply ask to pause once the plan is written.
 
 #### Execution mode
 
 | Option | Characteristics |
 | --------------------------- | --------------------------------------------------------------------- |
-|`subagent-driven-development`|A background sub-agent implements task by task, with two-stage review|
-|`executing-plans`|Lightweight mode that implements tasks in order in the main session|
-|`direct`|Direct implementation (mainly for hotfix / tweak; the full workflow requires `direct_override: true`)|
+| `subagent-driven-development` | The main session coordinates and verifies while background implementation sub-agents implement and self-test task by task, with independent read-only review agents per `review_mode` |
+| `executing-plans` | Lightweight mode that implements tasks in order in the main session |
+| `autonomous` | Autonomously drives full implementation and review per the confirmed plan and configuration (requires `review_mode` to be `standard` or `thorough` in the full workflow) |
+| `direct` | Direct implementation (mainly for hotfix / tweak; the full workflow requires `direct_override: true`) |
 
 #### TDD strategy
 
@@ -200,7 +203,7 @@ Those settings are combined into one decision rather than two separate pauses. W
 
 ### 7 — Spec drift split decision (build stage)
 
-When implementation reveals new tasks that exceed 50% of the initial `tasks.md`, Comet pauses and asks you to assess the scope:
+If coding reveals that requirements have materially expanded, public behavior or acceptance criteria have changed, or an independently deliverable new feature has emerged, Comet pauses and asks you to assess the scope (simply breaking tasks into finer steps or adding task items does not trigger a pause):
 
 | Option | Effect |
 | ----------------- | ----------------------------------------- |
@@ -271,7 +274,7 @@ Comet waits for your confirmation at pause point 9 before archiving, even when a
 | Option | Effect |
 | ------------ | ----------------------------------------------------------------- |
 |Continue the preset|Confirm that the scope is under control and continue the hotfix / tweak flow|
-|Upgrade to the full workflow|Run `comet state transition <name> preset-escalate` to return to design and add architectural design|
+|Upgrade to the full workflow|The Agent runs the SDK escalation confirmation flow (`propose-escalation` / `decide-escalation`, or `comet state transition <name> preset-escalate` on the legacy Compat path) in the background to return to design and add architectural design|
 
 ## How pause points behave
 

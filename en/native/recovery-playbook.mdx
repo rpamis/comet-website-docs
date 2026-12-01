@@ -126,8 +126,8 @@ If power fails or a process exits mid-archive, ask the Agent to run diagnostics 
 
 | Interruption point / symptom | Handling and built-in safeguards |
 | --- | --- |
-| Archive preflight failed (for example, candidate code changed or directory/config mismatch) | Preflight is an idempotent read-only check. Fix the blocker (if candidate code changed, revise implementation and re-verify first), then resume archiving. |
-| Candidate code changed before archive finalization wrote changes | Restore the confirmed implementation and artifacts before resuming; the Runtime continues the original Spec transaction without reapplying Specs. |
+| Archive preflight failed (for example, target archive directory already exists, Spec/Delta merge conflict, or configured root changed) | Preflight is an idempotent read-only check. Fix the blocker and resume archiving; if the implementation was edited in the meantime, the Agent assesses impact and revises or re-verifies as needed. |
+| Candidate code drift detected before archive finalization wrote changes (seen only in historical failure records from Runs prior to 0.5.3) | Restore the confirmed implementation and artifacts before resuming; the Runtime continues the original Spec transaction without reapplying Specs. |
 | Delivery, archive, or cleanup is the sole `unknown` action | After confirming the original process has stopped, the Agent runs archive recovery in the background to reconcile on-disk state and finish cleanly. |
 
 ### Archive transaction recovery
@@ -135,7 +135,7 @@ If power fails or a process exits mid-archive, ask the Agent to run diagnostics 
 During archive recovery, the Runtime verifies on-disk evidence step by step instead of blindly replaying operations:
 
 - **Recovering parent delivery (Supervisor only)**: Marks the original action complete only if the target branch points to the exact verified integration commit. If the target branch has not advanced or has diverged, recovery refuses without re-running a fast-forward merge.
-- **Recovering Spec application and archive finalization**: Verifies the original Run, transaction log, candidate implementation, applied Specs, and verification report. Already-moved directories are not moved again; already-completed finalization is recorded solely from complete persisted evidence. If recovery only records or finishes archiving a previously verified candidate, the response explicitly notes that later edits were not re-verified.
+- **Recovering Spec application and archive finalization**: Verifies the original Run, transaction log, Spec change records, directory move state, and archive receipt (if `verification.md` is missing, it can be regenerated from the saved verdict). Already-moved directories are not moved again; already-completed finalization is recorded solely from complete persisted evidence. If recovery only records or finishes archiving a previously verified candidate, the response explicitly notes that later edits were not re-verified.
 - **Recovering temporary worktree cleanup (Supervisor only)**: Proceeds only when temporary child worktrees and the integration worktree are completely clean and their branches are merged into the target commit. Any uncommitted changes preserve the worktree and reject deletion.
 - **Legacy compatibility mode (Compat) commit or merge message rejected by project Hooks**: When archiving with `--commit-message` or `--merge-message`, if a Git Hook rejects the message text, already-written Spec transactions and local code are preserved. Adjust the message according to the Hook output and rerun the unfinished archive or delivery step—Specs are not applied a second time.
 

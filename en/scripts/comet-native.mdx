@@ -9,23 +9,58 @@ description: 'The public Native commands for creating, inspecting, selecting, pr
   The commands on this page are called by the Agent behind the scenes. You do not run them yourself. In day-to-day work you just enter <code>/comet</code> in the conversation, answer the Agent's questions, or say "continue". This page is for troubleshooting in a terminal, writing scripts, or integrating another Agent platform.
 </Note>
 
-Starting in 0.5.5, new Native changes use the SDK. Existing Compat changes can resume with `comet native next <change-name>` and follow their original Archive flow. The Agent follows the returned `runtimeFormat`, `workspace`, and `continuation`. Legacy Runner input and `--finish` delivery arguments apply only to Compat tasks.
+New Native changes use the SDK by default. Existing Compat changes can resume with `comet native next <change-name>` and follow their original Archive flow. The Agent follows the returned `runtimeFormat`, `workspace`, and `continuation`. Legacy Runner input and `--finish` delivery arguments apply only to Compat tasks.
 
 ## Defer implementation after Shape approval
 
 When confirming a plan, you can tell the Agent to confirm the plan without starting implementation yet. The Agent appends `--defer-build` to the current Shape confirmation command returned by Runtime while preserving `--confirmed` and all expected-state arguments. When you ask to start implementation, the receiving session runs `comet native next <change-name> --session <actual-session> --json` and continues in the returned `executionCwd`. See [Multi-change parallelism and conflict control](/en/native/multi-change-and-conflicts) for the complete rules.
 
-## Common SDK commands
+## Core SDK subcommands and options
 
 Main commands the Agent calls across task phases:
 
 ```bash
-comet native new <change-name> --json
+# Create a change and prepare an isolated workspace
+comet native new <change-name> [--task "<requirement>"] [--isolation current|branch|worktree] --json
+
+# Inspect full SDK status, history, and next directive
 comet native status <change-name> --details --json
-comet native next <change-name> --json
+
+# Claim a regular SDK task and report execution results (supports reading JSON from stdin via -)
+comet native next <change-name> --session <actual-session> --json
+comet native next <change-name> --session <actual-session> --action <action-id> --result - [--review current-session|independent] [--accept-on-pass "<authorization-summary>"] --json
+
+# Select the workspace target, or explicitly clear selection for unrelated edits
+comet native select <change-name> [--rebind]
+comet native select --none
+
+# Archive preview, execution, and interruption recovery
 comet native archive <change-name> --dry-run --json
-comet native doctor <change-name> --json
+comet native archive <change-name> --confirmed --json
+comet native archive <change-name> --recover --json
+
+# Supervisor child-task transfer across clones and state diagnostics
+comet native transfer export <change-name> --output <dir> --confirmed-stopped
+comet native transfer import --input <dir>
+comet native doctor <change-name> [--repair] [--confirmed] [--migrate-history] --json
 ```
+
+Common subcommands and key options:
+
+| Command / Option | Purpose |
+| --- | --- |
+| `init` / `root show\|move` | Initialize Native configuration, or inspect/transactionally move the artifact root |
+| `new <name>` | Create an SDK Native change; supports `--task`, `--capability`, `--isolation`, `--change-branch`, `--target-branch`, `--worktree-path`, `--language` |
+| `status [<name>]` / `show <name>` | Read-only view of state, formal artifacts, and next step; `--details` returns full Run history, `--compact` with `--json` outputs a compact view |
+| `select <name> [--rebind]` / `select --none` | Switch the selected change in the current workspace (`--rebind` binds an idle SDK Run to the current branch); `--none` clears selection to allow unrelated edits and pause automatic resume probing |
+| `next <name> --session <id>` | Claim a regular SDK task; combine with `--action <id>` and `--result <json-file\|->` to submit results and receive the next task |
+| `--review current-session\|independent` | Run regular Verify in read-only mode in the current session, or hand it off to an independent session |
+| `--accept-on-pass <summary>` | Record explicit authorization to accept a passing Verify result (when `native.archive_confirmation: automatic` is set, built-in Native Runs also auto-accept on full pass) |
+| `next` decision & recovery flags | `--confirmed`, `--defer-build`, `--coordination-mode`, `--accept-result`, `--revise-implementation`, `--revise-requirements`, `--retry-verifier`, `--continue-builder`, `--resolve-verifier-blocker`; must pass the latest `--proposal-hash`, `--expected-state-version`, or `--expected-action` |
+| `spec remove` / `spec disassociate` | Record a capability-removal intent, or disassociate an existing capability via Runtime and return to Shape |
+| `archive <name> --recover` | SDK only: after confirming original processes stopped, reconcile and recover an interrupted Supervisor delivery, archive, or cleanup action without starting a new task; pass `--legacy-spec-backup <json-file>` for legacy archive transactions |
+| `transfer export` / `transfer import` | Package and transfer prepared Supervisor child tasks and their Git worktrees to another repository clone at the same base commit |
+| `doctor [<name>]` | Read-only diagnosis of business state and transactions; `--repair` runs safe rebuilds, `--repair --confirmed` restores a missing local Run from its checkpoint, `--migrate-history` closes historical terminal Runs that already finished cleanup |
 
 User decisions, Builder results, and independent Verifier results must use the current task's original identity. Do not invent state versions, candidates, or proposal hashes from examples. See [continuation and recovery](/en/native/continuation-and-checkpoints).
 
@@ -38,7 +73,7 @@ comet native cancel <change-name> --dry-run --json
 comet native cancel <change-name> --json
 ```
 
-Cancellation stops counting the change as active and retains implementation, commits, branches, and the workspace. Managed checks stop; outstanding executions must be reconciled before releasing the current selection. Completed and legacy Compat changes report their applicable paths. Cancellation does not count as verified Archive completion.
+Cancellation stops counting the change as active and retains implementation, commits, branches, and the workspace. Further scheduling stops immediately; outstanding executions must be reconciled before releasing the current selection. Completed and legacy Compat changes report their applicable paths. Cancellation does not count as verified Archive completion.
 
 <Note>The commands, state fields, and legacy local directories below describe Compat. For SDK, use the current `comet native <command> --help` and returned next step.</Note>
 
@@ -54,15 +89,15 @@ Cancellation stops counting the change as active and retains implementation, com
 | `comet native root show/move` | Inspect or transactionally move the artifact root                                                                          |
 | `comet native show`           | Read the brief, Specs, and portable state                                                                                  |
 | `comet native status`         | View the change, Loop, acceptance, checks, and next action (`--cursor` paginates, `--details` shows the full continuation) |
-| `comet native select`         | Select ownership when several changes coexist                                                                              |
+| `comet native select`         | Select ownership when several changes coexist, or clear selection with `--none`                                            |
 | `comet native spec remove`    | Record a capability-removal intent                                                                                         |
-| `comet native spec sync`      | Correct local links in a confirmed spec (semantic edits return to Shape)                                                   |
+| `comet native spec sync`      | Correct local links in a confirmed spec (Compat only; semantic edits return to Shape)                                      |
 | `comet native next`           | Confirm or recover a boundary and submit handoff/Verifier input                                                            |
 | `comet native archive`        | Preview or execute Archive and workspace finish                                                                            |
-| `comet native check`          | Run the read-only Native verification check for a change                                                                   |
+| `comet native check`          | Compatibility command: returns guidance for running checks through Agent platform tools without executing project commands |
 | `comet native doctor`         | Diagnose, migrate, and rebuild local Runtime                                                                               |
 
-The new Native flow no longer exposes `checkpoint`, `evidence`, or `receipt` commands; acceptance checks run during Verify and you can re-run them read-only at any time with `comet native check`. Results are stored in portable state and the user report.
+The new Native flow no longer exposes `checkpoint`, `evidence`, or `receipt` commands. Verification checks are executed by Agent platform tools and reported back to Runtime (`comet native check` remains only as a compatibility command that returns execution guidance); final outcomes are stored in portable state and the user report.
 
 ## Inspect an existing change
 
@@ -76,7 +111,7 @@ comet native show add-user-avatar
 
 ## Progress and Verify
 
-`next` does not accept a self-reported pass. It confirms Shape, accepts or revises a Verify result, retries an allowed Verifier, or accepts the Runtime-defined handoff, check-plan, and Verifier response through `--runner-input`:
+`next` does not accept a self-reported pass. It confirms Shape, accepts or revises a Verify result, retries an allowed Verifier, or accepts the Runtime-defined handoff and Verifier response through `--runner-input`:
 
 ```bash
 comet native next add-user-avatar --summary "Shape confirmed" --confirmed
@@ -93,9 +128,9 @@ comet native next add-user-avatar --summary "Retry verifier" --retry-verifier
 comet native next add-user-avatar --summary "Accept degraded result" --confirmed
 ```
 
-`--retry-verifier` keeps the current candidate and completed checks and starts a new acceptance attempt. For Supervisor parallel progress, `next` also accepts `--coordination-mode` and `--max-parallel` (default 2); recovery calls can guard stale responses with `--expected-state-version` / `--expected-action`.
+`--retry-verifier` keeps the current candidate and completed checks and starts a new acceptance attempt. Supervisor concurrency is controlled by the project configuration `native.max_parallel_children` (default 2, fixed at 1 in single-session mode; `--max-parallel` is kept only as a legacy Compat override); recovery calls can guard stale responses with `--expected-state-version` / `--expected-action`.
 
-Use `continuation.inputOptions.template` from `comet native status <name> --details --json` as the current input schema. Only the current Verifier can request checks through `request-checks`; a Builder self-report cannot enter Archive.
+Use `continuation.inputOptions.template` from `comet native status <name> --details --json` as the current input schema. Actual checks are run by Agent platform tools and reported back; a Builder self-report cannot enter Archive.
 
 Use the current response directly when it already includes the required template or Verifier task; an extra Status query is unnecessary. For Supervisor, `--confirmed --coordination-mode multi-session|single-session` can confirm the complete plan and select its mode together. Accepting results can include `--finish keep|merge|push|pull-request` to save the delivery choice. Preserve the state-version and expected-action arguments supplied by the latest continuation.
 
@@ -117,7 +152,7 @@ comet native archive add-user-avatar --confirmed --finish keep --commit-message 
 
 `--commit-message` sets the archive commit message; `--merge-message` sets the local merge message and applies only to `--finish merge`. Both support Unicode and multiline text; quote them according to your shell. Project hooks still run. For rejected messages, see [Recovery playbook](/en/native/recovery-playbook#archive-transaction-recovery).
 
-Archive applies complete target Specs, writes `verification.md`, moves the change, and cleans local Runtime; the normal path does not rerun Verify. For branch/worktree isolation, specify the delivery with `--finish keep|merge|push|pull-request` (the option semantics are described in [Archive and delivery](/en/native/archive-and-delivery)). For a capability conflict, choose the serial order first with `--serial-first`.
+Archive applies complete target Specs, writes `verification.md`, moves the change, and cleans local Runtime; the normal path does not rerun Verify. For branch/worktree isolation, specify the delivery with `--finish keep|merge|push|pull-request` (the option semantics are described in [Archive and delivery](/en/native/archive-and-delivery)). For a legacy Compat capability conflict, choose the serial order first with `--serial-first`.
 
 ## Diagnose, migrate, and recover
 
@@ -131,6 +166,6 @@ comet native doctor add-user-avatar --repair
 
 `doctor --repair` only performs deterministic migration, transaction finalization, and local overlay rebuild. It does not rewrite requirements, Specs, or code. A missing `verification.md` does not block Shape/Build recovery; a wrong branch/worktree or mixed active/archive layout pauses and waits for you to resolve it.
 
-The user-readable artifacts are the brief, Specs, `comet-state.yaml`, and `verification.md`. `.comet/runtime/native/` contains only local state, logs, locks, and transactions.
+The user-readable artifacts are the brief, Specs, `comet-state.yaml`, and `verification.md`. `.comet/runtime/native/` contains only legacy Compat local state, logs, and transaction records (workflow lock files are no longer used).
 
 </Accordion>

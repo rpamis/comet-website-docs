@@ -29,25 +29,22 @@ description: '评审、批准、发布并分发 /comet-any 生成的 Skill 发�
 ## 完整示例
 
 ```bash
-# 1. 查看发布就绪状态和阻塞项
-comet creator status review-helper --project . --json
+# 1. 查看 Bundle 的发布就绪状态、已完成步骤和阻塞项
+comet bundle status review-helper --project . --json
 
-# 2. 查看系统建议的下一步
-comet creator next review-helper --project . --json
-
-# 3. 编译并生成目标平台的评审摘要
+# 2. 编译并生成目标平台的评审摘要
 comet publish review review-helper --platform claude --json
 
-# 4. 人工批准
+# 3. 人工批准
 comet publish approve review-helper --reviewer alice --json
 
-# 5. 发布已批准的候选
+# 4. 发布已批准的候选
 comet publish run review-helper --platform claude --json
 
-# 6. 分发预览（正式分发前必须执行）
+# 5. 分发预览（正式分发前必须执行）
 comet publish distribute review-helper --platform claude --scope project --preview --json
 
-# 7. 执行分发
+# 6. 执行分发
 comet publish distribute review-helper --platform claude --scope project --json
 ```
 
@@ -57,7 +54,7 @@ comet publish distribute review-helper --platform claude --scope project --json
 | --- | --- |
 | `--project <dir>` | 项目根目录，默认为 `.` |
 | `--json` | 输出结构化的 JSON |
-| `--platform <id>` | 目标 Agent 平台，可多次传入绑定多个平台 |
+| `--platform <id>` | 目标 Agent 平台；`review` 与 `run` 只接收单个平台，`distribute` 可多次传入绑定多个平台 |
 | `--scope <project\|global>` | 分发范围：项目目录或全局用户目录 |
 | `--reviewer <name>` | 审核人名称，执行 `approve` 时必填 |
 | `--locale <locale>` | 发布产物的语言 |
@@ -66,39 +63,44 @@ comet publish distribute review-helper --platform claude --scope project --json
 | `--confirm-executables` | 确认包内可执行脚本或 Hook 的权限 |
 | `--skip-capability <cap>` | 跳过指定的可选能力，可多次传入 |
 
-## 查看下一步：comet creator next
+## 查看 Bundle 状态与下一步：comet bundle status
 
-`comet creator status` 会输出完整的状态。如果你**只想快速知道接下来该执行哪条命令**，运行 `comet creator next`，它会直接给出组装好的命令：
+要查看 Bundle 当前的发布就绪状态、缺失的评测或审批项以及系统建议的下一步命令，运行 `comet bundle status`（面向 SDK 工作流应用的创作流程则使用 [`comet creator status` / `next`](/zh/cli/creator)）：
 
 ```bash
-comet creator next review-helper --project . --json
+comet bundle status review-helper --project .
 ```
 
-终端输出类似：
+终端输出会列出已完成项、缺失项和建议命令，例如：
 
 ```text
-Next step for review-helper
+Advanced details:
+Bundle: review-helper
 Status: draft
+Hash: <current-draft-hash>
+Draft: .comet/bundle-drafts/review-helper
+Eval: passed (quick) @ <current-draft-hash>
+Review: missing; run comet publish review before approval
+Next action: request-review
 Current step: review
-Action: request-review
-Command: comet publish review review-helper --platform claude --json
+User next step: Review and approve before publishing
 Reason: Current draft hash is missing review approval
-Requires confirmation: yes
+Suggested user command: comet publish review review-helper --platform claude --json
 ```
 
-加 `--json` 时返回这些字段：
+加上 `--json` 时返回结构化状态，核心字段包括：
 
 | 字段 | 含义 |
 | --- | --- |
-| `status` / `currentStep` | 当前候选的状态和所处步骤 |
-| `nextStep.action` / `nextStep.label` | 建议执行的动作及其显示名称 |
-| `nextStep.command` | **已填好完整参数、可直接在终端执行的命令** |
-| `nextStep.reason` | 给出这个建议的原因 |
-| `nextStep.requiresUserConfirmation` | 该动作是否需要你确认（如审批、分发） |
-| `preferenceDrift.changed` | 项目的 Skill 偏好规则在流程启动后有没有变化 |
+| `status` / `currentHash` | 当前 Bundle 的状态和草稿内容哈希 |
+| `nextAction.action` / `nextAction.reason` | 建议执行的动作及原因 |
+| `resumeSummary.currentStep` | 当前所处的发布步骤 |
+| `resumeSummary.recommendedNextStep` | 建议的下一步，含 `userLabel`、`userCommand`、`backendCommand` 与 `reason` |
+| `resumeSummary.completed` / `resumeSummary.missing` | 已完成的条件与尚未满足的阻塞项 |
+| `resumeSummary.preferenceDrift.changed` | 项目的 Skill 偏好规则在流程启动后有没有变化 |
 
 <Tip>
-  <code>comet creator next</code> 用于 <code>/comet-any</code> 流程被中断后继续：它把内部状态对应的动作整理成一条可直接执行的命令。如果检测到<strong>偏好变化</strong>（<code>preferenceDrift.changed === true</code>），<code>advisory</code> 模式下会给出警告，<code>strict</code> 模式下会阻止继续，由你决定沿用原方案还是重新生成。
+  如果检测到<strong>偏好变化</strong>（<code>resumeSummary.preferenceDrift.changed === true</code>），说明项目的 Skill 偏好配置在草稿创建后发生过调整；继续发布前请确认是沿用当前草稿还是先更新后再重新评测与评审。
 </Tip>
 
 ## 分发前必须先预览

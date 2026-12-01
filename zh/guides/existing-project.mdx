@@ -65,7 +65,9 @@ default_workflow: classic
 workflows:
   - classic
 ambient_resume: true
+change_walkthrough: true
 classic:
+  artifact_layout: docs # 仓库根目录已有 openspec/ 时自动写入 legacy
   language: zh-CN
   context_compression: off
   review_mode: standard
@@ -73,7 +75,7 @@ classic:
 ```
 
 <Note>
-  <code>.comet/config.yaml</code> 是仓库全局配置；而每个具体变更专属的 <code>.comet.yaml</code> 状态机是在执行 <code>/comet-open</code> 开启任务时动态生成的。
+  <code>.comet/config.yaml</code> 是仓库全局配置；而每个具体变更专属的状态文件（新 change 为 <code>comet-state.yaml</code>，历史 change 兼容 <code>.comet.yaml</code>）是在执行 <code>/comet-open</code> 开启任务时动态生成的。
 </Note>
 
 ## 四类典型存量项目实操指南
@@ -109,7 +111,7 @@ comet init --workflow classic
 若当前开发环境中已经部署了 `brainstorming`、`writing-plans` 等 Skill，向导检测到后同样会弹出确认。通常建议选择**跳过**，以免不小心覆盖团队已经深度微调过的 Prompt。
 
 <Tip>
-  若团队原本使用的 Superpowers 版本较老（低于 6.0.0），官方数据显示新版在执行速度与 Token 消耗上均有显著改善。在明确知情的前提下，亦可选择覆盖升级。
+  如果团队使用的是较旧版本的 Superpowers，并且没有做过本地微调，也可以在确认无冲突后选择覆盖更新到最新兼容版本。
 </Tip>
 
 ### 场景四：原本就同时使用 OpenSpec 与 Superpowers
@@ -118,36 +120,37 @@ comet init --workflow classic
 
 ---
 
-## 历史变更接管：已有 OpenSpec 变更但缺少 .comet.yaml
+## 历史变更接管：已有 OpenSpec 变更但缺少状态文件
 
 这是存量项目接入时最容易遇到的困惑点。
 
 ### 问题原因
 
-若之前的需求是通过原生外部指令（如 `/opsx:new`）创建的，这些目录中**缺乏 Comet 核心状态机 `.comet.yaml`**。这会导致：
-- 运行 `comet status` 时会被系统作为非受控目录**直接跳过**；
-- 运行 `comet doctor` 亦不会将其识别为正规的变更。
+若之前的需求是通过原生外部指令（如 `/opsx:new`）创建的，这些目录中**缺少 Comet 状态文件（`comet-state.yaml` / `.comet.yaml`）**。此时：
 
-### 如何让 Comet 自动接管历史任务？
+- 运行 `comet status` 时，这类目录会被列在“未由 Comet 管理的 OpenSpec 需求”分组（JSON 中的 `unmanagedOpenSpec`）中；
+- 自然语言恢复探测（`comet resume-probe`）会跳过这些未管理目录，避免误触发工作流。
 
-Comet 并不需要额外的 `comet import` 类复杂迁移指令，它直接借助 `/comet-open` 的**幂等性机制**实现接管：
+### 如何让 Comet 接管历史任务？
 
-1. 在 Agent 平台对话中输入 `/comet`；
-2. 系统自动扫描 `openspec list --json`，发现当前存在活跃任务但缺失状态机；
-3. 流程自动路由至 `/comet-open`；
-4. `/comet-open` 检测到需求文档在磁盘上已经齐全，直接跳过重复的探索生成环节，并在原地为你**自动补全生成 `.comet.yaml`**。
+Comet 不需要额外的导入命令，需要纳入管理时按以下步骤操作：
+
+1. 在 Agent 平台对话中显式输入 `/comet` 并指定该 change 名称；
+2. 系统识别到该 OpenSpec 目录尚未纳入 Comet 管理，引导你确认要采用的 workflow 类型；
+3. 确认后进入 `/comet-open`，初始化 `comet-state.yaml` 与 SDK Run；
+4. 已有的合规规格文档会直接保留复用，补齐缺失项并经你批准后继续推进。
 
 ```mermaid
 flowchart TD
-  A["用户在对话中调用 /comet"] --> B["系统识别到 Classic 模式"]
-  B --> C["扫描检测到已有 OpenSpec 变更目录"]
-  C --> D{"目录中是否存在 .comet.yaml？"}
+  A["用户在对话中显式调用 /comet 并指定 change"] --> B["系统识别到 Classic 模式"]
+  B --> C["检测到已有 OpenSpec 变更目录"]
+  C --> D{"是否存在状态文件（comet-state.yaml / .comet.yaml）？"}
   D -->|存在| E["正常识别并路由至当前所处阶段"]
-  D -->|缺失| F["自动分流至 /comet-open 进行状态补齐"]
-  F --> G{"检查规格文档是否齐全？"}
-  G -->|齐全| H["安全跳过内容生成，原地补全 .comet.yaml"]
-  G -->|缺失| I["引导补齐必要规格并写入状态机"]
-  H --> K["该变更正式进入 Comet 状态机接管"]
+  D -->|缺失| F["引导确认 workflow 后进入 /comet-open"]
+  F --> G{"检查已有规格文档是否齐全？"}
+  G -->|齐全| H["保留复用已有文档，初始化 comet-state.yaml 与 SDK Run"]
+  G -->|缺失| I["补齐必要规格并初始化状态文件与 SDK Run"]
+  H --> K["经用户批准后正式进入 Comet 流程管理"]
   I --> K
 ```
 
@@ -175,8 +178,8 @@ flowchart TD
     在 Classic 模式下两者属于底层支撑，无法移除。如果你希望采用不依赖这些外部框架的方案，建议在初始化时选用 **Native 工作流**（`comet init --workflow native`）。
   </Accordion>
 
-  <Accordion title="接入后 comet status 为何还是看不到我的任务？">
-    请先在对话框中输入一次 `/comet`，让内部路由引擎触发一次自动接管并补齐 `.comet.yaml` 状态机。补全之后，命令行即可正常识别。
+  <Accordion title="接入后为何任务显示在未管理分组中？">
+    这说明该 OpenSpec 目录是通过外部方式创建的，尚未初始化 Comet 状态文件。在对话中显式输入 `/comet` 并指定该 change 名称，按引导确认 workflow 后，系统会初始化 `comet-state.yaml` 与 SDK Run，之后 `comet status` 即可正常追踪阶段与进度。
   </Accordion>
 </AccordionGroup>
 

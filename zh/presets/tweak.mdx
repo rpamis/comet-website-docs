@@ -72,37 +72,37 @@ tweak 是 Comet 中复用 OpenSpec 原生构建流程的轻量预设。它遵循
 
 ```mermaid
 flowchart TD
-    Start["输入微调描述"] --> S1["Step 1：开启<br/>生成精简版规格产物"]
+    Start["输入微调描述"] --> S1["Step 1：开启<br/>确认工作区、生成精简规格并获你批准"]
     S1 --> Delta{"是否影响既有 Spec？"}
     Delta -->|是| CreateDelta["创建增量 Spec 文档<br/>明确 MODIFIED 或 ADDED 约束"]
     Delta -->|否| S2["Step 2：OpenSpec 原生 apply 构建<br/>（tweak 专用的实现路径）"]
     CreateDelta --> S2
     S2 --> Esc{"是否命中重大升级信号？"}
-    Esc -->|是| EscStop["决策停顿点：升级评估<br/>由你决定继续 tweak 还是升级 full"]
+    Esc -->|是| EscStop["停顿点 10：升级评估<br/>由你决定继续 tweak 还是升级 full"]
     Esc -->|否| Guard["执行 build 阶段守卫核验"]
     EscStop -->|继续 tweak| Guard
-    EscStop -->|升级为 full| EscUp["调用 preset-escalate 回退至 design 补充方案"]
+    EscStop -->|升级为 full| EscUp["升级为 full 并进入 design 补充方案"]
     Guard --> S3["Step 3：自动化质量验证<br/>进入 comet-verify 核验"]
     S3 --> HasDelta{"是否包含增量 Spec？"}
     HasDelta -->|是| FullV["强制匹配 verify_mode: full<br/>调用 openspec-verify-change 校验覆盖率"]
     HasDelta -->|否| LightV["进入 light 轻量验证流程"]
     FullV --> Vf{"验证是否全量通过？"}
     LightV --> Vf
-    Vf -->|否| VfStop["决策停顿点：失败处理与重修"]
+    Vf -->|否| VfStop["停顿点 8：失败处理与重修"]
     VfStop -->|打回修复| S2
-    Vf -->|通过| S4["Step 4：规范交付归档<br/>进入 comet-archive（人工终审）"]
+    Vf -->|通过| S4["Step 4：规范交付归档<br/>进入 comet-archive（停顿点 9 终审）"]
     S4 --> Done["变更完成归档"]
 ```
 
 ### 第一步：开启（精简 open）
 
-调用 `openspec-new-change`（**跳过冗长对话探索**），直接生成精简规格：
+确认工作区后（当前工作区干净、无分支冲突且未表达并行诉求时默认 `current`），调用 `openspec-new-change`（**跳过冗长对话探索**），直接生成精简规格：
 - `proposal.md`：变更动机、核心目标与边界；
-- `design.md`：简短实现说明；
+- `design.md`：简短实现说明（按 schema 要求按需生成）；
 - `tasks.md`：任务清单；
 - `delta spec`：**可选且常见**。若变更涉及既有用例调整，作为正式产物生成。
 
-系统完成基础校验后，直接跳过 design 阶段，进入 build。
+系统向你展示精简产物与改动范围并获得你的明确批准后（默认 SDK 路径通过 `comet guard <name> open --apply --approval-hash <approvalHash>` 校验），跳过 design 阶段直接进入 build。
 
 ### 第二步：OpenSpec 原生 apply 构建（tweak 专属链路）
 
@@ -111,7 +111,7 @@ flowchart TD
 1. 确认 Schema 规范与任务规格；
 2. 拉取底层 apply 执行指令与关联上下文；
 3. 对照上下文文件逐个完成任务，改动范围始终不扩大；
-4. 每项任务完成后执行代码格式化、回归测试并提交 Git；
+4. 每项任务完成后运行相关测试与检查，并按项目提交策略保存进度；
 5. 全量任务完成后，显式运行项目构建与测试命令，通过守卫放行。
 
 <Warning>
@@ -133,7 +133,7 @@ flowchart TD
 
 tweak 沿用与 hotfix 完全一致的三层升级防护，关键区别在于：
 1. **超出预设范围**：需求需要拆成多个子变更时，tweak 会建议升级；
-2. **改动文件阈值**：由于微调可能涉及较多配置文件的同步更新，tweak 的提示阈值放宽至 **6 个文件**。超过该阈值时，Comet 会暂停并等待你决定如何继续。
+2. **改动文件提示阈值**：由于微调可能涉及较多配置文件的同步更新，tweak 的提示阈值放宽至 **6 个文件**。该数量仅作为范围膨胀提示参考；若未获当前范围有效确认且超出该阈值，Comet 会发起升级评估（停顿点 10），由你决定继续 tweak 还是升级为完整流程（SDK 路径经 `propose-escalation` / `decide-escalation`，旧 Compat 路径为 `preset-escalate`）。
 
 ## 下一步
 

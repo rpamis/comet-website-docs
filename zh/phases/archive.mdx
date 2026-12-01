@@ -14,31 +14,25 @@ archive 阶段负责将已通过全量验证的变更合并到 OpenSpec 主 Spec
 进入归档前，系统严格核验以下前提：
 - `phase: archive`；
 - `verify_result: pass`；
-- `branch_status: pending`；
+- 尚未完成归档交付收尾（旧版 Compat 路径下要求 `branch_status: pending`）；
 - 若工作区基于 Git 管理，当前所在分支必须与变更绑定的 `bound_branch` 保持一致。
 
-Verify 阶段只负责生成测试通过凭证，分支交付状态 `branch_status` 会始终保持 `pending`，直至在归档阶段经你归档批准完成收尾。
+Verify 阶段只负责生成测试通过凭证，Git 提交、推送与 PR 交付一律留到归档阶段经你批准后收尾。
 
 ## 阶段执行全流程
 
 ```mermaid
 flowchart TD
     Entry["入口状态验证"] --> Confirm["停顿点 9：归档与交付最终确认"]
-    Confirm -->|仅本地归档| Archive["运行 comet archive"]
-    Confirm -->|归档并推送| Archive
-    Confirm -->|归档推送并创建 PR| Archive
-    Confirm -->|仅归档文档| Documents["归档文档并核对回执"]
+    Confirm -->|仅本地归档 / 归档并推送 / 归档推送并创建 PR| Decide["propose-archive → decide-archive<br/>记录归档批准与交付方式"]
     Confirm -->|需要调整或复验| Reopen["archive-reopen 回退至 verify"]
-    Confirm -->|暂不归档| Keep["保持活跃与 pending 状态"]
-    Archive --> State["标记 branch_status: handled"]
-    State --> Guard["运行 comet guard archive 校验"]
-    Guard --> Commit["生成唯一规范的归档 Git 提交"]
-    Commit -->|仅本地| Clear["清理当前选择 clear-selection"]
-    Commit -->|需远端交付| Push["推送到远端关联分支"]
-    Push -->|已选创建 PR| PR["调用接口创建 PR"]
-    Push -->|仅推送| Clear
-    PR --> Clear
-    Documents --> Clear
+    Confirm -->|暂不归档| Keep["保持活跃与 archive 状态"]
+    Decide --> Archive["运行 comet archive 与 guard archive --apply"]
+    Archive --> Commit["逐项暂存归档相关文件<br/>生成唯一归档 Git 提交"]
+    Commit -->|仅本地| Complete["运行 complete-delivery --commit <sha><br/>核对提交并结束 Run"]
+    Commit -->|需远端交付| Push["推送到远端关联分支<br/>按需创建 PR"]
+    Push --> Complete
+    Complete --> Clear["清理当前选择 clear-selection"]
 ```
 
 ## 调用的核心能力
@@ -55,18 +49,22 @@ archive 阶段不额外加载冗余的大模型 Skill，所有的状态校验、
 | **确认归档并立即推送** | 完成归档、生成唯一归档提交，并推送到远端关联分支。 |
 | **确认归档、推送并自动创建 PR** | 完成归档并推送到远端分支，随后自动发起针对目标主干的 Pull Request。 |
 | **需要调整或重新验证** | 触发 `archive-reopen` 回退到 verify 阶段重新核验。 |
-| **暂不归档** | 暂不执行归档动作，保持当前变更活跃（`phase: archive` 与 `branch_status: pending`）。 |
+| **暂不归档** | 暂不执行归档动作，保持当前变更活跃（停留在 `phase: archive`）。 |
 
-你在对话中选定交付方式后，Agent 会在后台先保存交付记录、记录归档确认（`archive_confirmation` 由系统自动维护，禁止手改），再正式推进归档。
+<Note>
+  仅旧版 Compat 模式在非 Git 协调根目录场景下会额外提供“仅归档文档”分支；常规 Git 仓库与新建 SDK Classic 变更均按上表五项处理。
+</Note>
+
+你在对话中选定交付方式后，Agent 会在后台通过 `propose-archive` 与 `decide-archive` 记录归档批准与交付选择（由系统自动维护，禁止手改状态文件），再正式推进归档。
 
 ## 后台执行归档与生成唯一提交
 
 确认之后，Agent 会在后台依次完成四个受保护步骤：
 
-1. **执行归档与合并主 Spec**：调用 `comet archive`（自带断点检查点机制），合并增量 Spec、搬迁 change 目录、复核主 Spec 一致性、为 Design Doc 和 Plan 写入归档标记，并在归档目录的 `.comet.yaml` 中标记 `archived: true`。
-2. **更新交付状态并通过守卫校验**：将 `branch_status` 更新为 `handled`，并通过 `comet guard <change-name> archive` 校验全部归档文件完整。
-3. **只暂存本次归档相关文件并提交**：Agent 只逐项暂存原活跃变更路径、归档目录路径、合并后的主 Spec、带归档标记的 Design Doc 与 Plan，以及最终 `.comet.yaml`，生成独立的归档提交（禁用 `git add -A`，避免混入你工作区中其他未提交文件）。
-4. **按所选方式完成远端交付与收尾**：仅留本地、推送分支，或推送并创建 PR；随后校验远端交付完成（`verification.status: complete`）并清理当前工作区的任务选中，不残留临时未提交文件。
+1. **记录归档批准并执行归档**：提交归档提案与用户确认后，调用 `comet archive`（自带断点检查点机制），合并增量 Spec、搬迁 change 目录、复核主 Spec 一致性、为 Design Doc 和 Plan 写入归档标记，并在归档目录的 `comet-state.yaml`（历史 change 为 `.comet.yaml`）中标记 `archived: true`。
+2. **通过归档阶段守卫校验**：运行 `comet guard <change-name> archive --apply` 校验全部归档文件与状态完整。
+3. **只暂存本次归档相关文件并提交**：Agent 只逐项暂存原活跃变更路径、归档目录路径、合并后的主 Spec、带归档标记的 Design Doc 与 Plan，以及最终 `comet-state.yaml`（历史 change 为 `.comet.yaml`），生成唯一的归档提交（禁用 `git add -A`，避免混入工作区中其他未提交文件）。
+4. **完成远端交付并核对收尾**：按所选方式留存本地、推送分支，或推送并创建 PR；默认 SDK 路径随后调用 `comet state complete-delivery <change-name> --commit <sha> [--pr-url <url>]` 核对提交与远端状态并结束 Run（不调用旧版 `state set branch_status handled`），最后清理当前工作区的任务选中。
 
 <Accordion title="底层原理与终端排障命令（日常由 Agent 自动执行，无需手敲）">
 
@@ -76,30 +74,40 @@ archive 阶段不额外加载冗余的大模型 Skill，所有的状态校验、
 comet archive "<change-name>" --dry-run
 ```
 
-以下是 `/comet-archive` 在后台依次执行的完整状态与归档步骤，仅用于理解机制或手动排障参考：
+以下是 `/comet-archive` 在默认 SDK 模式下于后台依次执行的完整步骤，仅用于理解机制或手动排障参考：
 
 ```bash
-# 1. 保存交付选择并确认归档
-comet state delivery <change-name> --file <交付选择.json>
-comet state transition <change-name> archive-confirm
+# 1. 提交归档与交付提案，并在用户明确同意后记录归档批准
+comet state propose-archive <change-name> --mode <local|push|pr> --json
+comet state decide-archive <change-name> --decision approved --proposal-hash <proposalHash> --json
 
-# 2. 执行 Spec 合并、目录搬迁与文档归档标记
+# 2. 执行 Spec 合并、目录搬迁与文档归档标记，并通过 archive 阶段守卫
 comet archive "<change-name>"
+comet guard <change-name> archive --apply
 
-# 3. 标记分支交付状态并通过 archive 阶段守卫校验
-comet state set <change-name> branch_status handled
-comet guard <change-name> archive
-
-# 4. 只暂存归属当前变更的文件并创建唯一归档提交
+# 3. 只暂存归属当前变更的文件并创建唯一归档提交
 git add -- <逐项核验后的归档路径...>
 git diff --cached --stat
 git commit -m "chore: archive <change-name>"
 
-# 5. 如已选择远端交付，推送分支并按需创建 PR（仅本地归档时跳过本步）
+# 4. 如已选择远端交付，推送分支并按需创建 PR（仅本地归档时跳过本步）
 git push -u origin <bound-branch>
 # 若选择了“确认归档、推送并自动创建 PR”，在此执行创建 PR（如 gh pr create）
 
-# 6. 核对远端交付结果；仅在 --verify 返回 verification.status: complete 后才执行 clear-selection
+# 5. 核对提交与远端交付结果、结束 Run 并清理当前选择
+comet state complete-delivery <change-name> --commit <commit-sha> [--pr-url <url>]
+comet state clear-selection
+```
+
+旧版 Compat 模式兼容命令（仅适用于使用 `.comet.yaml` 的历史变更）：
+
+```bash
+comet state delivery <change-name> --file <交付选择.json>
+comet state transition <change-name> archive-confirm
+comet archive "<change-name>"
+comet state set <change-name> branch_status handled
+comet guard <change-name> archive
+# 完成唯一归档提交与按需推送 / 创建 PR 后核对并清理选中：
 comet state delivery <change-name> --verify
 comet state clear-selection
 ```

@@ -14,7 +14,7 @@ Only content that has a source, can be given an applicable scope, and helps late
 | Component | Responsibility |
 | --- | --- |
 | Corpus | Defines the Markdown sources that can be split, indexed, and retrieved |
-| Project Model Builder | Generates topology, fact, and dependency records from deterministic project structure |
+| Project Model Builder | Generates topology, fact, and dependency records from directly verifiable project structure |
 | Project Policy Learner | Distills project policies from accepted decisions, verification results, and failure-handling records |
 | Project Knowledge Record | Keeps the content, scope, sources, verification method, relationships, and lifecycle |
 | Project Knowledge Provider | Provides the unified save-and-query interface for Local or Remote |
@@ -29,7 +29,7 @@ flowchart TD
   M --> E["3. Receive task-execution events"]
   E --> L["4. Distill reusable Models or Policies"]
   L --> P["5. Write to the Project Knowledge Provider"]
-  P --> Q["6. Check source state and retrieve"]
+  P --> Q["6. Check record state and retrieve"]
   Q --> D["7. Match the task and provide context"]
   D --> F["8. Record actual application results"]
   F -. keep calibrating .-> E
@@ -64,7 +64,7 @@ knowledge:
       - architecture/**/decisions-*.md
 ```
 
-`include` uses globs relative to the project root. The system splits documents into source units with path and section information, which retrieval and source-state checks use.
+`include` uses globs relative to the project root. The system splits documents into source units with path and section information, which retrieval and source-path checks use.
 
 The default corpus only contains sources Comet can identify clearly. Rule files or rule directories the target platform supports are managed by the platform; if you also want their Markdown as knowledge corpus, add it explicitly through `include`.
 
@@ -74,7 +74,7 @@ Source code, manifests, configuration, and tests can help build Project Models a
 
 ### Project Model Builder
 
-On first project use, the Project Model Builder builds a base Project Model from the manifest, configuration, directory structure, limited source relationships, and custom Markdown. Later `repository.changed`, `verification.completed`, and `change.archived` events update these records.
+On first project use, the Project Model Builder builds a base Project Model from the manifest, configuration, directory structure, limited source relationships, and custom Markdown. Subsequent repository-change (`repository.changed`), verification-completed (`verification.completed`), and change-archived (`change.archived`) events update these records.
 
 Project Model only keeps structural information that can be extracted deterministically:
 
@@ -82,7 +82,7 @@ Project Model only keeps structural information that can be extracted determinis
 - `fact`: facts checkable against the current project;
 - `dependency`: relationships between modules, packages, and components.
 
-A deterministically extracted Project Model can enter the `proven` (confirmed) state directly and keeps its sources for re-checking before a task uses it. It is made of structured knowledge records; it never becomes a directory-style or chapter-style Wiki of the whole project.
+A Project Model extracted under fixed rules can enter the `proven` (confirmed) state directly and keeps its source paths for verification before a task uses it. It is made of structured knowledge records; it never becomes a directory-style or chapter-style Wiki of the whole project.
 
 ### Project Policy Learner
 
@@ -96,7 +96,7 @@ The Project Policy Learner extracts and updates engineering experience during ta
 | Change archived | Final `decision`, `pattern`, `procedure`, and deprecations |
 | Context outcome | Strengthens, rewrites, or replaces a `trial` policy |
 
-Experiences that need interpretation go to the host Agent for review by default; see [Project Knowledge](/en/plugins/project-rules#distill-project-policies-from-execution-results) for usage. Newly distilled policies start in `trial` and are promoted to `proven` after helping later tasks successfully. Source refresh does not replace validation through actual use.
+Experiences that need interpretation go to the current Agent for review by default; see [Project Knowledge](/en/plugins/project-rules#management-and-inspection) for usage. Newly distilled policies start in `trial` and are promoted to `proven` after helping later tasks successfully. Source refresh does not replace validation through actual use.
 
 ## Record: the traceable knowledge unit
 
@@ -110,7 +110,7 @@ A Project Knowledge Record contains at least the following:
 | applicable paths / operations / phases | Limit the applicable paths, operations, and phases |
 | conclusions | Hold structured conclusions that can be checked |
 | relations | Describe bounded relationships such as contains, depends-on, and consumes |
-| sources and source versions | Point to project-relative paths, anchors, and source versions |
+| `sources` and `sourcePaths` | Point to project-relative source paths and anchors |
 | verification | Connects real project commands with the expected result |
 | authority | Distinguishes `automatic`, `user`, and `repository` |
 | lifecycle | Represents `trial` / `proven` / `enforced` / `superseded` |
@@ -137,7 +137,7 @@ Project tasks carry several kinds of retrieval signals:
 - Precise paths, commands, error codes, and identifiers fit strong string matching;
 - Chinese descriptions, section titles, and engineering semantics fit full-text search;
 - Module responsibilities and cross-file impact fit structural filtering and bounded relationship expansion;
-- Current-branch changes and stale sources need on-site verification.
+- Current-branch changes and modified referenced files need on-site verification.
 
 The Local Provider combines these channels into one bounded retrieval chain:
 
@@ -146,23 +146,23 @@ project / path / operation / phase / type / state filter
   → FTS section candidates
   → bounded ripgrep strong matches + changed-file supplement
   → controlled relationship expansion
-  → ranking by source state and application feedback
+  → ranking by record state and application feedback
 ```
 
 SQLite FTS5 provides section-level full-text indexing and ranking; bounded ripgrep searches the Markdown corpus for exact matches, changed-file supplements, and failure fallback. When the SQLite index is corrupted, locked, or FTS is unavailable, the system can rebuild it or fall back to bounded Markdown search.
 
 Hybrid retrieval covers both semantic recall and exact matching, reducing broad blind searches and improving coverage of the full change scope.
 
-## Source-validity checks
+## Source verification and record invalidation boundaries
 
-Before a record enters context, the system checks the project-relative source, anchor, digest, or version:
+Before a record enters context, the system checks the record's lifecycle state and verification entry rather than automatically retiring records when source files are edited or missing:
 
-1. When the source exists and its content is unchanged, the record keeps participating in retrieval.
-2. When the source changed, the old record stops being used as the current conclusion.
-3. When the source is deleted, a selector stops applying, or a verification command disappears, the record enters `superseded`.
-4. New evidence forms a new version and keeps its replacement relationship with the old version.
+1. When source files change or switching worktrees leaves some referenced paths absent, saved Project Knowledge stays available and is not automatically marked `superseded`.
+2. When the Agent expands a record, it sees both the referenced project-relative paths (`sources` / `sourcePaths`) and notices for any files missing in the current workspace, so it can verify against live code.
+3. The system stops serving a record only when it is explicitly corrected or retired into `superseded`, or when the verification command bound to an `enforced` policy no longer exists.
+4. When new conclusions are recorded through management entry points or follow-up verification, a new version is created while keeping its replacement relationship with the old version.
 
-Source checks bind Project Knowledge to the current repository state, reducing the chance that an outdated conclusion reaches a task.
+This avoids invalidating useful lessons during routine code edits or branch switches while keeping verification references transparent to the Agent.
 
 ## Context Director: task context control
 
@@ -193,7 +193,7 @@ The Local Provider tells projects apart with a stable repository identity:
 
 - The main workspace and linked worktrees of the same repository share the normalized Records;
 - Document sections and full-text indexes are isolated per workspace;
-- File changes in a branch or worktree affect only that workspace's source snapshot;
+- During cross-branch or cross-worktree retrieval, saved normalized Records are not automatically invalidated by file differences in a workspace; expanding a record flags referenced paths missing in the current workspace;
 - Different repositories are isolated from each other.
 
 This lets one repository reuse stable Project Knowledge while keeping retrieval results consistent with the current workspace files.
@@ -229,21 +229,21 @@ knowledge:
 
 ## Execution boundaries with Rule, Hook, and engineering checks
 
-| Layer | How it enters the model context | Deterministic execution capability | Typical content |
+| Layer | How it enters the model context | Automated execution and verification capability | Typical content |
 | --- | --- | --- | --- |
 | Project Model / Policy | Provided in full per task or listed in the Manifest | A bound-verification Policy can be marked `enforced` | Architecture, dependencies, decisions, processes, failure solutions |
-| Platform Rule files or rule directories | Loaded by the host per scope | Depends on the Agent interpreting and following them | Team instructions and behavioral requirements |
+| Platform Rule files or rule directories | Loaded by the platform per scope | Depends on the Agent interpreting and following them | Team instructions and behavioral requirements |
 | Hook / Guard | Executes as runtime events or commands | Can observe, block, or adjust the flow | Permissions, security, workflow boundaries |
 | linter / test / build / CI | Provides diagnostics or verification results | Judges results with exit codes and project rules | Engineering constraints that can be judged automatically |
 
-You can keep writing project constraints in the Rule carriers your target platform supports; the platform still loads them. Codex `AGENTS.md`, Claude Code `CLAUDE.md`, and Cursor `.cursor/rules` are only concrete examples. Comet reuses these Rules and the project's existing checks: Project Knowledge records why a constraint exists, where it applies, and which verification command enforces it, while the deterministic judgment stays with the corresponding executor.
+You can keep writing project constraints in the Rule carriers your target platform supports; the platform still loads them. Codex `AGENTS.md`, Claude Code `CLAUDE.md`, and Cursor `.cursor/rules` are only concrete examples. Comet reuses these Rules and the project's existing checks: Project Knowledge records why a constraint exists, where it applies, and which verification command enforces it, while concrete automated verification stays with the corresponding executor.
 
 ## Failure behavior
 
 | Where it fails | Product behavior |
 | --- | --- |
 | Query or retrieval | The current task continues; no failed content is provided |
-| Source unreadable | The related records stop being used and a diagnostic is reported |
+| Referenced source file missing or unreadable | Keep the record available; flag missing paths on expansion so the Agent can verify against current code (stop serving only when `superseded` or when an `enforced` verification command no longer exists) |
 | FTS index corrupted | Rebuild the index or fall back to bounded ripgrep |
 | Background learning | The Journal is kept so it can replay later |
 | Correction or retirement | Returns the actual error and keeps the original state |

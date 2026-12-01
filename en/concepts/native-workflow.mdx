@@ -24,7 +24,7 @@ Shape transforms user goals into briefs, Specs, and verifiable acceptance items;
 
 ![The Native Runtime connects Shape, Build, Verify, and Archive in a recoverable execution loop, supported by portable state, guarded transitions, and evidence gates.](/img/rc1-highlights-v2/07-recoverable-runtime-landscape-en.png)
 
-Any failed items will return to Build together with the failure reason, be fixed and then re-verified. Archive requires every acceptance item to pass and the current result to be accepted. When encountering a new user decision or a block that cannot continue, the Loop will immediately pause and return to the user to avoid invalid retries.
+Any failed items return to Build together with concrete failure evidence, are fixed, and are re-verified across all acceptance items. Once every acceptance item passes, the Runtime enters Archive according to the project's archive confirmation policy (automatic by default, or configurable to require manual confirmation). When a new user decision, external blocker, or failure limit is encountered, the Loop pauses automatically and hands control back to you to avoid wasted retries.
 
 ### The difference from `/goal`
 
@@ -99,30 +99,24 @@ If the acceptance fails, the Runtime will bring the failure reason back to the B
 
 For details, see [Native Loop](/en/native/native-loop) and [Verification and Repair](/en/native/verification-and-repair).
 
-### Archive: Record the results that have passed the acceptance inspection
+### Archive: Merge Specs cleanly and deliver
 
-Native can enter Archive only when all acceptance items pass and the current result is accepted. The Runtime will generate `verification.md`, retain requirements, Specs, acceptance evidence and final conclusions, and apply the confirmed specifications to the project documentation.
+Once all acceptance items pass and acceptance of the result is confirmed (accepted automatically by default, or explicitly confirmed by you when set to `required`), the Runtime runs preflight checks, merges your project's official Specs, moves the change directory into the archive history, and generates or updates `verification.md`. If code or requirements change again before archiving, the Agent assesses the impact and runs targeted re-checks or re-verification as needed so stale verdicts never enter the formal archive.
 
-Archive will reuse the passed checks while confirming that the code, specifications, and acceptance results still match. If the requirements or implementation change before archiving, the old results will become invalid and be returned to the correct stage for reprocessing.
-
-Finally, Comet retains the current workspace, merges the results, pushes the branch, or creates a PR based on your delivery choices. A change workspace has three isolation modes: `current` (completed directly in the branch and directory you are working in), `branch`, and `worktree`. Changes in a `current` workspace are not asked how to deliver: Comet shows the current branch and directory, archiving performs no merge, push, or PR, and the archive completes directly after you confirm. A change isolated in a branch or worktree is presented with five mutually exclusive options before archiving: keep the workspace only, merge locally, push, push and create a PR, or defer the archive. In the future, whether changing sessions or devices, it will be possible to trace how this requirement was fulfilled from the official artifacts in the project. For details, see [Archive and Delivery](/en/native/archive-and-delivery), [Artifacts and State](/en/native/artifacts-and-state), and [Continuation and Checkpoints](/en/native/continuation-and-checkpoints).
+After archiving completes, the Agent executes and verifies the actual Git state according to the delivery scope you confirm (keep in the local workspace only, commit locally, merge into the target branch, push, or create a PR). See [Archive and Delivery](/en/native/archive-and-delivery).
 
 ## State and interruption recovery
 
-When you close a session, switch devices, or the flow is interrupted, Comet reads the state saved in the project and continues from where it stopped. The state lives in three places:
+When you close a window, compact conversation context, or switch machines, Comet restores the session using three dedicated records:
 
-1. `comet-state.yaml` in the change directory: it saves the stage, Loop, acceptance, handoff, check summary, Verifier conclusion, blocking cause, the last 50 execution records, and the next step. When you switch devices or the local execution state file is missing, the Runtime rebuilds from this YAML.
-2. Local files under `.comet/runtime/native/`: `state.json`, logs, locks, and transactions. These files are not synchronized across devices; if lost, they are rebuilt from the YAML as described above.
-3. `.comet/current-change.json`: it records which change the current work belongs to, so later edits are not written into another requirement. `status` and `show` remain read-only and keep this pointer while querying. If the current change has been deleted or archived, select again from the active changes:
+1. **Local Run directory** (isolated per workspace under `~/.comet` by default): stores full execution history, action claims, user decisions, and transaction logs; does not need to be committed to Git.
+2. **`comet-state.yaml` in the change directory**: records workflow stage and acceptance status, and stores validated recovery checkpoints (`run_checkpoint`) at key phase boundaries. When you switch machines or lose local records, syncing the repository files alone is enough to restore the original Run from the checkpoint.
+3. **`.comet/current-change.json`**: tracks which change is selected in the current workspace to prevent accidentally editing another task's directory. In daily use, simply tell the Agent in chat to switch tasks or temporarily deselect a change—there is no need to edit this file manually.
 
-   ```bash
-   comet native select <change-name>
-   ```
+If Comet detects a mismatch in the local branch, directory, or transaction state during recovery, it pauses and explains the reason instead of writing blindly into the wrong directory. See [Native task recovery](/en/native/recovery-playbook).
 
-During recovery, if the code, artifact root, or branch/worktree does not match the recorded state, Comet stops and waits for you to handle it instead of continuing.
+## Relationship with Classic
 
-## The relationship with Classic
-
-Native and Classic are two independent workflows, each targeting different model capabilities and development approaches. For how to choose between Native and Classic, see [How to Select](/en/native/native-vs-classic) `/comet` forwards according to the configuration in `.comet/config.yaml`, and each side manages its own change, Guard, status and directory respectively.
+Native and Classic are two independent workflows targeting different model capabilities and development approaches. For how to choose between Native and Classic, see [Native or Classic](/en/native/native-vs-classic). When you run `/comet`, it routes automatically according to `.comet/config.yaml`, and each workflow manages its own changes, Guards, state, and directories.
 
 Continue reading: [Native Quick Start](/en/native/quickstart), [Native Loop](/en/native/native-loop), [Native artifacts and state](/en/native/artifacts-and-state) and [Safety and Recovery](/en/native/safety-and-recovery).

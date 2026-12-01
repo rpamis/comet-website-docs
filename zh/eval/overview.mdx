@@ -19,7 +19,7 @@ description: "了解 comet eval 的入口、任务发现、评分、报告，以
 本页分两部分：
 
 1. 先看自己的 Skill 怎么被评估：入口、任务、评分、报告和失败归因。
-2. 再看 `/comet-any` 如何把 eval 结果接入发布 readiness。
+2. 再看 `/comet-any` 如何把 eval 结果接入发布就绪状态与安装分发。
 
 ## 从这里开始
 
@@ -44,7 +44,7 @@ Comet 有两套评估系统，名字相近但完全不同：
 
 | 系统           | 命令                | 评估对象                     | 是发布证据吗 |
 | -------------- | ------------------- | ---------------------------- | ------------ |
-| **创建期评估** | `comet eval`        | Skill 包或 `comet/eval.yaml` | **是**       |
+| **创建期评估** | `comet eval`        | Skill 目录、`application.json` 或 `comet/eval.yaml` | **是**       |
 | **运行期检查** | `comet skill check` | 某次 Skill 运行              | 否           |
 
 `comet eval` 验证 Skill 在真实任务中的质量表现与交付稳定性，它会通过共享 eval harness 执行真实模型任务。
@@ -76,9 +76,9 @@ Comet 有两套评估系统，名字相近但完全不同：
 ```mermaid
 %%{init: {'flowchart': {'defaultRenderer': 'elk'}}}%%
 flowchart TB
-  subgraph Input["你的 Skill"]
-    A["任意本地 Skill 目录<br/>默认 quick smoke"]
-    B["有 comet/eval.yaml<br/>完整包评估（发布证据）"]
+  subgraph Input["你的 Skill 或应用"]
+    A["本地 Skill 目录<br/>默认生成 2–4 个受限任务"]
+    B["application.json 或 comet/eval.yaml<br/>完整应用 / 完整包评估"]
   end
 
   subgraph Discover["发现和准备"]
@@ -108,14 +108,14 @@ flowchart TB
 ## 入口怎么选
 
 `comet eval [target]` 会根据 target 自动判断入口。
-传目录或 `SKILL.md` 走 skill-path。
-传 `comet/eval.yaml` 走 manifest。
+传目录或 `SKILL.md` 走 skill-path；传 `application.json` 评估 SDK Skill 应用；传 `comet/eval.yaml` 走 manifest。
 也可以用 `--skill-path` 或 `--manifest` 显式指定，但二者互斥。
 
-| 场景                        | 命令                                                  | 适合                                       |
-| --------------------------- | ----------------------------------------------------- | ------------------------------------------ |
-| 任意本地 Skill 目录（默认） | `comet eval ./my-skill --html`                        | 评估自己的 Skill，一条命令跑通 Docker 评估 |
-| `/comet-any` 生成的完整包   | `comet eval ./generated-skill/comet/eval.yaml --html` | 跑完整 profile 任务集，作为发布证据        |
+| 场景                          | 命令                                                  | 适合                                          |
+| ----------------------------- | ----------------------------------------------------- | --------------------------------------------- |
+| 任意本地 Skill 目录（默认）   | `comet eval ./my-skill --html`                        | 评估自己的 Skill，自动生成 2–4 个受限任务     |
+| `/comet-any` 产出的 SDK 应用  | `comet eval ./weekly-report/application.json`         | 评估完整 SDK 应用，输出结构化 JSON 结果       |
+| 自定义清单或旧版 Bundle       | `comet eval ./generated-skill/comet/eval.yaml --html` | 按 manifest 跑完整 profile 任务集并生成报告   |
 
 传目录时会自动发现 manifest。
 若没有 manifest，普通运行会从 Skill 快照生成并缓存 2–4 个受限任务。
@@ -124,10 +124,10 @@ flowchart TB
 这条路径不要求 `comet/eval.yaml`，也不要求 clone Comet 仓库，因为 npm 包自带 eval harness。
 
 <Warning>
-  直接评估本地 Skill 不等于发布评估。`--quick` 只验证"Skill
-  能被注入、被调用、产出文件"。普通运行会生成与 Skill 内容相关的受限任务。发布
-  readiness 需要评估 <code>/comet-any</code> 生成的完整包（带{" "}
-  <code>comet/eval.yaml</code>）。
+  直接评估本地 Skill 不等于完整应用的发布就绪验证。`--quick` 只验证“Skill
+  能被注入、被调用、产出文件”；普通运行会生成与 Skill 内容相关的受限任务。验证{" "}
+  <code>/comet-any</code> 生成应用的发布就绪状态，需要评估其{" "}
+  <code>application.json</code>（旧版 Bundle 为 <code>comet/eval.yaml</code>）。
 </Warning>
 
 ## 先运行 collect
@@ -186,11 +186,11 @@ interaction:
 
 <Warning>
   <code>apiVersion</code> 和 <code>kind</code> 是强校验：不等于{" "}
-  <code>comet.eval/v1alpha1</code> / <code>comet.eval/SkillEvalManifest</code>{" "}
-  会直接报错。日常使用大多不需要手写这个文件，<code>/comet-any</code> 会生成。
+  <code>comet.eval/v1alpha1</code> / <code>SkillEvalManifest</code>{" "}
+  会直接报错。当前 <code>/comet-any</code> 产出的 SDK 应用使用 <code>application.json</code>，<code>comet/eval.yaml</code> 主要用于自定义评估清单或兼容旧版 Bundle。
 </Warning>
 
-`/comet-any` 生成的 eval.yaml 默认使用 `authoring-skill` profile。
+旧版 Bundle 或使用 `comet/eval.yaml` 的完整包默认采用 `authoring-skill` profile。
 普通 workflow-kernel 一般推荐 `generic-skill-smoke`、`authoring-skill-smoke` 和 `workflow-route-conformance`。
 基于 `/comet` 的 overlay 会额外推荐 `workflow-overlay-contract` 与经典 Comet workflow 任务，用于检查 Output Schema、预期 evidence 和 overlay 路由。
 
@@ -201,8 +201,8 @@ eval harness 内置三个 profile，每个决定 rubric 维度、默认交互模
 | Profile           | 维度数 | 默认交互                        | 适合                      |
 | ----------------- | ------ | ------------------------------- | ------------------------- |
 | `generic`         | 7      | `mode=none`, `maxTurns=12`      | 通用 Skill 冒烟           |
-| `comet-workflow`  | 9      | `mode=auto_user`, `maxTurns=12` | 经典 `/comet` 五阶段评估  |
-| `authoring-skill` | 11     | `mode=auto_user`, `maxTurns=8`  | `/comet-any` 生成的 Skill |
+| `comet-workflow`  | 10     | `mode=auto_user`, `maxTurns=12` | 经典 `/comet` 五阶段评估  |
+| `authoring-skill` | 11     | `mode=auto_user`, `maxTurns=8`  | 完整 Skill 包评估         |
 
 Profile 解析优先级：`--profile` 覆盖 > manifest 的 `skill.profile` > task 的 `evaluation.profile` > `generic`。
 
@@ -255,35 +255,35 @@ comet eval ./my-skill --html
 
 - Skill 目录是否可读取
 - eval harness 是否能把它当作动态 Skill 注入
-- 通用 smoke task 是否能跑起来并产出 `result.md`
+- 自动生成的 2–4 个受限任务（或传 `--quick` 时的 `generic-skill-smoke`）能否跑通并产出预期结果
 
 这是评估自有 Skill 的默认入口，任务少、成本低，但执行的是真实模型评估。
-但它**不等于**发布前完整证据。
-发布 readiness 需要评估 `/comet-any` 生成的完整包（含 `comet/eval.yaml`）。
+但它**不等于**完整应用的发布前验收证据。
+验证 `/comet-any` 应用的发布就绪状态，需要通过本地产物验收并按需评估 `application.json`（旧版 Bundle 为 `comet/eval.yaml`）。
 
 ## 第二部分：/comet-any 如何连接 eval
 
-`/comet-any` 负责创建或优化 Skill，`comet eval` 负责验证这个 Skill 是否能被 eval harness 发现、运行并产出报告。两者的连接点是生成物里的 `comet/eval.yaml` 和评估后的 Eval evidence。
+`/comet-any` 负责创作、编译并在沙箱中完成本地产物验收，产出锁定依赖的 SDK 应用包（`application.json`）；`comet eval` 则作为可选的客观质量评估入口，验证该应用在真实模型下的执行表现，并将评估证据绑定到当前应用摘要。
 
 ```mermaid
 %%{init: {'flowchart': {'defaultRenderer': 'elk'}}}%%
 flowchart TB
-  subgraph Create["创建 Skill"]
-    A["/comet-any<br/>创建或优化 Skill"]
-    B["生成 comet/eval.yaml<br/>评估清单"]
+  subgraph Create["创建与本地验收"]
+    A["/comet-any<br/>起草并确认应用方案"]
+    B["编译 application.json<br/>完成本地产物验收（必需门禁）"]
     A --> B
   end
 
-  subgraph Eval["评估 Skill"]
-    C["comet eval --collect<br/>发现和预检查"]
-    D["comet eval --html<br/>真实评估和 HTML 报告"]
-    E["Eval evidence<br/>绑定当前 draft hash"]
+  subgraph Eval["可选模型评估"]
+    C["comet eval ./my-app/application.json --collect<br/>静态预览评估计划"]
+    D["comet eval ./my-app/application.json<br/>执行模型评估并输出 JSON"]
+    E["Eval 证据<br/>绑定当前 contentHash / applicationHash"]
     C --> D --> E
   end
 
-  subgraph Publish["进入发布准备"]
-    F["comet creator status / next<br/>查看 readiness 和下一步"]
-    G["comet publish<br/>review / approve / run / distribute"]
+  subgraph Publish["安装与分发"]
+    F["comet creator status / next<br/>查看 Run 状态与下一步"]
+    G["comet application distribute<br/>预览确认后安装或导出"]
     F --> G
   end
 
@@ -294,78 +294,82 @@ flowchart TB
 处理顺序：
 
 ```text
-/comet-any 生成 Skill
-  -> 产出 comet/eval.yaml
-  -> comet eval --collect 做发现预检查
-  -> comet eval --html 执行真实评估
-  -> comet creator 读取评估结果并进入 readiness / review / publish / distribute
+/comet-any 创作并确认方案
+  -> 编译 application.json 并通过本地产物验收（必需门禁）
+  -> 可选：comet eval ./<app>/application.json --collect 静态预览
+  -> 可选：comet eval ./<app>/application.json 执行模型评估（或显式跳过）
+  -> comet creator status / next 查看 Run 状态与下一步
+  -> 预览确认后通过 comet application distribute 或 Dashboard 分发安装
 ```
 
-`comet eval` 本身不负责发布。
-发布动作仍由 creator / publish 命令处理。
-创建与恢复状态看 [comet creator](/zh/cli/creator)。
-发布与分发看 [comet publish](/zh/cli/publish)。
-eval 的职责是提供发布前证据。
+`comet eval` 本身不负责安装或分发。
+创作与恢复状态看 [comet creator](/zh/cli/creator)。
+安装、分发与导出看 [comet application](/zh/cli/application) 与 [安装与分发](/zh/skill-creator/publishing)。
+eval 的职责是提供可选的真实模型质量证据。
 
-## 推荐路径：评估 /comet-any 生成的 Skill
+## 推荐路径：评估 /comet-any 生成的应用
 
-当 `/comet-any` 生成了 Skill 后，优先找这个文件：
+当 `/comet-any` 编译出 SDK 应用后，优先定位应用清单：
 
 ```text
-generated-skill/
-  comet/
-    eval.yaml
+<app-dir>/
+  application.json
 ```
 
-然后按两步跑：
+然后按两步运行：
 
 ```bash
-comet eval ./generated-skill/comet/eval.yaml --collect
-comet eval ./generated-skill/comet/eval.yaml --html
+comet eval ./<app-dir>/application.json --collect
+comet eval ./<app-dir>/application.json
 ```
 
-第一步 `collect` 只确认"能不能发现任务"，适合刚生成完 Skill 后做低成本预检查。第二步 `run --html` 才执行真实评估并生成可浏览报告。
+第一步 `--collect` 只做静态采集与评估计划预览，不启动容器和模型；第二步才执行真实模型评估并输出 JSON 结果（不搭配 `--html`）。详见 [评估 SDK 应用](/zh/eval/applications)。
 
-## Eval 结果如何进入 publish readiness
+<Note>
+  如果你维护的是旧版 Bundle（包含 <code>comet/eval.yaml</code>），仍可使用{" "}
+  <code>comet eval ./generated-skill/comet/eval.yaml --collect</code> 与{" "}
+  <code>--html</code> 配合 <code>comet bundle status</code> 和{" "}
+  <code>comet publish</code> 完成发布就绪检查。
+</Note>
 
-`/comet-any` 或 creator / publish 后端记录 Eval 结果后，会把证据并入 publish readiness。
-对用户来说，最关键是两点：
+## Eval 结果如何影响发布就绪状态
 
-1. `comet eval` 产出的结果会成为 `Publish readiness:` 的证据来源。
-2. 当前 hash 缺少 Eval 证据时，`User next steps:` 必须先指向补齐评估，并暂停发布。
+在 `/comet-any` 的 Creator 流程中，本地产物验收与模型 Eval 分工明确：
 
-常见顺序是：
+1. **本地产物验收是安装前的必需门禁**：应用必须先通过沙箱中的正常路径与异常拦截验证，并锁定 `contentHash` / `applicationHash`。
+2. **模型 Eval 为可选客观证据**：可以选择运行 `comet eval` 验证真实模型表现，也可以显式跳过（系统会明确记录未执行模型实测）。一旦执行模型 Eval，证据会与当前应用的摘要绑定。
+
+常用查询命令如下：
 
 ```bash
-comet eval ./generated-skill/comet/eval.yaml --collect
-comet eval ./generated-skill/comet/eval.yaml --html
-comet creator next <name> --json
+comet eval ./<app-dir>/application.json --collect
+comet eval ./<app-dir>/application.json
+comet creator next <name> --project . --json
 ```
 
-`comet creator next` 只输出当前推荐的一条用户命令。
-`comet publish review` 会展示 `Publish readiness:`、`User next steps:`、`Readiness:`、`Blockers:`、`Warnings:` 和 `Evidence:`。
+`comet creator next` 返回完整的 Run JSON（包含当前阶段、待执行动作、等待决定或最终发布就绪状态），而非仅输出单条命令。确认安装预览后，可通过 `comet application distribute` 或 Dashboard 的 **Comet Any** 页面分发应用。
 
-## /comet-any 如何使用 eval 结果
+## /comet-any 如何使用验收与 eval 结果
 
-eval 结束后，把结果交回 `/comet-any` 继续推进即可。`/comet-any` 会把 eval 证据纳入 readiness：
+评估结束后，回到 `/comet-any` 继续推进即可。系统按当前应用摘要核对验收与 Eval 证据：
 
-| 情况                                               | 能否 publish                   |
-| -------------------------------------------------- | ------------------------------ |
-| 没有 eval 证据                                     | 不能                           |
-| eval 失败                                          | 不能                           |
-| eval 证据对应旧 hash                               | 不能                           |
-| `.comet/skill-preferences.yaml` 变化且 strict 模式 | 不能，必须重新确认或重新生成   |
-| eval 通过且 hash 匹配                              | 可以进入 review / publish 判断 |
+| 情况                                       | 能否安装与分发                               |
+| ------------------------------------------ | -------------------------------------------- |
+| 未通过本地产物验收                         | 不能                                         |
+| 本地验收通过，显式跳过模型 Eval            | 可以预览并安装，但会记录模型 Eval 为已跳过   |
+| 模型 Eval 失败                             | 不能按“已通过模型 Eval”直接分发，需修复重验  |
+| 应用内容改动导致摘要与已有证据不匹配       | 不能，旧证据自动失效，需重新验收             |
+| 本地验收与模型 Eval 均通过且摘要匹配       | 具备完整发布就绪状态，可预览并分发           |
 
-用户不需要手工编辑内部状态，也不应该手工把报告路径写进 JSON。`/comet-any` 会通过后端记录结构化证据。
+用户不需要手工编辑内部状态，也不应该手工把报告路径写进 JSON。`/comet-any` 会通过 Runtime 记录结构化证据。
 
 ## 常用顺序
 
-1. 使用 `comet eval ./your-skill` 评估本地 Skill 目录。
-2. 发布 `/comet-any` 产物时，评估包含 `comet/eval.yaml` 的完整包。
-3. 先 `collect`，再 `run --html`。
-4. `/comet-any` 生成物会把 eval 结果接入发布 readiness，但 eval 本身不是发布动作。
-5. `comet eval` 用于创建期评估。`comet skill check` 用于运行期检查。
+1. 使用 `comet eval ./your-skill --html` 评估本地 Skill 目录。
+2. 评估 `/comet-any` 产出的 SDK 应用时，使用 `comet eval ./<app-dir>/application.json`（旧版 Bundle 使用 `comet/eval.yaml`）。
+3. 先 `--collect`，再执行真实评估。
+4. 本地产物验收是安装前必需门禁，模型 Eval 提供可选的发布就绪证据；eval 本身不执行安装或分发。
+5. `comet eval` 用于创建期评估，`comet skill check` 用于运行期检查。
 
 ## 下一步
 

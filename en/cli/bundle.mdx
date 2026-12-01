@@ -27,73 +27,19 @@ flowchart LR
   G --> H["distribute"]
 ```
 
-## Skill Creator commands moved to `comet creator`
+## Inspect existing Bundle status
 
-Since 0.4.0-beta.1, `comet creator` is the command-line entry that corresponds to Skill Creator. These older pre-release Bundle aliases are no longer the current commands:
+`comet bundle list` and `comet bundle status` are the official subcommands for inspecting underlying Bundle draft and publishing status; they do not read SDK Creator Run lists:
 
-```text
-comet bundle factory-*
-comet bundle authoring-*
-comet bundle list
-comet bundle status
+```bash
+# List the status of all Bundles in the project
+comet bundle list --project . --json
+
+# Inspect a Bundle's draft hash, evaluation/approval evidence, and recommended next step
+comet bundle status <name> --project . --json
 ```
 
-The mapping is:
-
-| Old pre-release command         | Current command                  |
-| ------------------------------- | -------------------------------- |
-| `comet bundle factory-guide`    | `comet creator guide`            |
-| `comet bundle candidates`       | `comet creator candidates`       |
-| `comet bundle factory-propose`  | `comet creator propose`          |
-| `comet bundle factory-init`     | `comet creator init`             |
-| `comet bundle factory-resolve`  | `comet creator resolve`          |
-| `comet bundle factory-generate` | `comet creator generate`         |
-| `comet bundle authoring-plan`   | `comet creator authoring-plan`   |
-| `comet bundle authoring-record` | `comet creator authoring-record` |
-| `comet bundle list/status`      | `comet creator list/status`      |
-
-## Authoring protocol
-
-`/comet-any` can build Skills that include business rules and execution steps. The **authoring protocol** organizes work as a directed acyclic graph of **authoring lanes**. Each lane produces output that must pass schema validation before the final Skill review.
-
-### Authoring pipeline
-
-Authoring proceeds in **batches**: lanes in the same batch run in parallel, and the next batch depends on the previous one:
-
-```mermaid
-flowchart LR
-    W1["batch 1<br/>script / reference / pause-points"] --> W2["batch 2<br/>workflow-entry / skill-core"]
-    W2 --> B["barrier<br/>skill-review"]
-    B --> R["record into Bundle<br/>authoring-record"]
-```
-
-| Lane             | Output                                                                                                        | Notes                             |
-| ---------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `script`         | Runtime scripts (workflow-state, workflow-guard, workflow-handoff, comet-plan, comet-check, comet-hook-guard) | The 6 core scripts                |
-| `reference`      | workflow-protocol, resolved-skills, composition-report, authoring-lanes                                       | Protocol and composition evidence |
-| `pause-points`   | decision-points, recovery                                                                                     | Decision points and recovery      |
-| `workflow-entry` | Entry Skill content                                                                                           | Entry authoring                   |
-| `skill-core`     | Node Skill content                                                                                            | Node authoring                    |
-| `skill-review`   | skill-review                                                                                                  | Voting review (the barrier)       |
-
-When the authoring protocol runs, use `comet creator authoring-plan` and `comet creator authoring-record`. These commands:
-
-- Return the authoring plan: which lanes to run, the expected output of each lane, and the depth (`quick` covers only the necessary lanes, `full` covers all).
-- Validate and record a lane's output.
-
-- **Schema validation**: the lane's output JSON must match the lane's schema (status ∈ `DONE`/`DONE_WITH_CONCERNS`/`NEEDS_CONTEXT`/`BLOCKED`, with `artifacts`, `findings`, `evidence`, and other fields present).
-- **Claim validation**: the outputs a lane claims (claims) must correspond to actual artifact files that exist and match.
-- **Writing state**: after validation, the lane's output is committed to the Bundle's authoring state (`BundleAuthoringState`), recording the lane status, findings (severity ∈ `critical`/`important`/`minor`), and review evidence.
-- **Review evidence**: the `skill-review` lane's evidence source ∈ `deterministic-check-only`/`llm-single`/`llm-multivote`, and it records the real review conclusion (voters, lenses, findings) instead of hardcoding `approved`.
-
-### Authored content zones
-
-A generated SKILL.md is made of two parts:
-
-- **Auto zone**: frontmatter, the routing table, Entry/Exit checks, evidence format, and recovery — the control plane that never changes, generated from templates.
-- **Authored zone**: the entry's `## Decision Core` and a node's `## Guidance` — dynamically authored by the skill-core / workflow-entry sub-agents.
-
-Nodes are split into `delegates` (overlay layers → install a rich Skill, so thin guidance is correct) and `substance` (the workflow kernel, which must have rich authored guidance). A `substance` node that lacks authored content renders an explicit `AUTHORING PENDING` stub and appears in `unauthoredSubstanceNodes` — **this blocks publishing readiness**, preventing the generator from emitting hollow nodes that lack guidance.
+For SDK workflow applications authored through `/comet-any`, refer directly to [comet creator](/en/cli/creator) (which provides seven subcommands: `start`, `list`, `status`, `next`, `dispatch`, `guide`, and `candidates`) instead of mixing them with low-level Bundle commands.
 
 ## draft and compile commands
 
@@ -164,7 +110,7 @@ Before publishing, check the readiness status in the review summary. Mark the Bu
 | --------------------------- | --------------------------------- |
 | `--project <dir>`           | Project root (default `.`)        |
 | `--json`                    | Output structured JSON            |
-| `--platform <id>`           | Target platform (repeatable)      |
+| `--platform <id>`           | Target platform ID; `compile`, `review-summary`, and `publish` accept a single platform, and only `distribute` can be repeated to bind multiple platforms |
 | `--scope <project\|global>` | Distribution scope                |
 | `--level <quick\|full>`     | Eval workload level               |
 | `--result <path>`           | Eval result file path             |

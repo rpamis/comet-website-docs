@@ -81,26 +81,26 @@ description: '通过完整实战了解如何在一份仓库中同时规划和并
 
 但假设此时还有一个并行任务 `session-device-limit`（设备并发上限），它和 `session-retry-policy` **都修改了 `specs/authentication/spec.md`**。当其中一方进入 Archive 时，Native 会按以下流程保护正式规格不被覆盖：
 
-### 1. 需求级自动判断与冲突拦截
+### 1. 需求级合并与冲突检测
 
-在修改已有能力时，change 通过 `delta.yaml` 记录需求级变更操作（`add`、`modify`、`remove`、`rename`）及前置哈希：
+在修改已有能力时，change 通过 `delta.yaml` 按需求 ID（Requirement ID）记录变更操作（`add`、`modify`、`remove`、`rename`）：
 
-- 如果两个任务修改的是 `authentication` 里**互不影响的独立需求条目**，Runtime 能基于基线快照安全合并；
-- 如果两个任务修改了**同一个需求条目**或存在并发冲突，Archive 预检会暂停，列出冲突的并行 Change（如 `session-device-limit`）或具体冲突的需求 ID，等待你在对话中决定先后顺序。
+- 如果两个任务修改的是 `authentication` 里**互不重叠的需求 ID**，先归档一方合入主 Spec 后，后归档一方的 `delta.yaml` 仍可直接合并；
+- 如果两个任务改动了**同一个需求 ID** 并产生结构冲突，后归档一方在 Archive 预检阶段会暂停，列出冲突的需求 ID，不会直接覆盖主 Spec。
 
-### 2. 先归档一方确认顺序
+### 2. 先归档一方直接合并主 Spec
 
-你在对话中决定先归档 `session-retry-policy` 后：
+先完成验收的 `session-retry-policy` 可直接执行归档（SDK 路径无需附带 `--serial-first`）：
 
-1. Agent 在后台附带 `--serial-first session-retry-policy` 确认顺序（命令同时绑定状态版本号，状态一旦变化会拒绝旧指令）；
-2. `session-retry-policy` 将改动合入项目正式的 `specs/authentication/spec.md`，完成目录归档。
+1. Runtime 校验归档预检通过后，将 `session-retry-policy` 的 `delta.yaml` 合并进项目正式的 `specs/authentication/spec.md`；
+2. 完成目录归档并按你的确认执行 Git 交付。
 
-### 3. 后归档一方同步新基线并重新验证
+### 3. 后归档一方遇冲突时修订同步并重验
 
-随后推进 `session-device-limit` 时，不能拿旧基线下跑过的测试直接归档，Agent 会按四步带你同步：
+随后推进 `session-device-limit` 归档时，若 Archive 预检命中同一需求 ID 的结构冲突而暂停，不能拿旧基线下跑过的测试直接归档，Agent 会按四步带你同步：
 
 1. 拉取并重读已被更新的正式 `specs/authentication/spec.md`；
-2. 结合自己的 `brief.md`，保留双方需求意图并更新当前 change 的目标 Spec（或 `delta.yaml`），执行 Runtime 给出的同步动作；
+2. 结合自己的 `brief.md`，保留双方需求意图，由 Agent 发起需求修订退回 Shape 更新 `delta.yaml` 与目标 Spec 并重新确认；
 3. 按最新基线调整受影响的代码实现，通过平台工具补跑相关测试；
 4. 重新通过 Verify 验收，再完成归档。
 

@@ -1,50 +1,113 @@
 ---
 title: "comet state"
-description: "Select the current change, read and transition Classic state, record custom command evidence, and resolve the next Skill."
+description: "Select the current change, read and write Classic state, submit SDK proposals and delivery records, and resolve the next action."
 ---
 
-`comet state` is the stable public interface for Classic workflow state.
+`comet state` is the stable public interface for Classic workflow state. It selects the current change, reads and writes `comet-state.yaml` (and legacy `.comet.yaml`), handles proposals, approvals, tasks, and delivery wrap-up in SDK mode, and resolves the next action. In day-to-day `/comet` usage, the Agent runs these commands behind the scenes.
 
 <Note>
   The commands on this page are called by the Agent behind the scenes. You do not run them yourself. In day-to-day work you just enter <code>/comet</code> in the conversation, answer the Agent's questions, or say "continue". This page is for troubleshooting in a terminal, writing scripts, or integrating another Agent platform.
 </Note>
+
+You typically need it directly only in a few cases:
+
+- Multiple active changes coexist and you need to specify which change owns upcoming writes;
+- Inspecting the next action of the current Run (`next`) or troubleshooting phase entry conditions (`check`);
+- State-machine progression was rejected and you need to inspect fields, check task progress, or supply missing decisions and check reports.
 
 ## Select the current change
 
 When multiple active changes exist, the Agent selects the target change before starting work and inspects or clears the selection as needed:
 
 ```bash
-comet state select <change-name>
+comet state select <change-name> [--details]
 comet state current
 comet state clear-selection
+comet state rebind <change-name>
 ```
 
-The selection is tied to the current branch/worktree. Switching branches or worktrees, archiving the selected change, or damaging the selection makes it stale and requires a new `select`. A single active change may be attributed automatically; multiple changes are never guessed.
+The selection is tied to the current branch/worktree. Switching branches or worktrees, archiving the selected change, or damaging the selection makes it stale and requires a new `select`; use `rebind` when binding an idle change to the current branch. A single active change may be attributed automatically; multiple changes are never guessed.
 
-## Common transitions
+## Core commands in default SDK mode
 
-At the end of each phase, the Agent advances state with `transition` and resolves the next step with `next`:
+In a Git repository, `comet state init` creates an SDK-managed Classic change by default (stored in `comet-state.yaml`). Core subcommands:
+
+| Category | Subcommands and common flags | Description |
+| --- | --- | --- |
+| Init & diagnostics | `init <name> <full\|hotfix\|tweak> [--isolation current\|branch\|worktree] [--select]` | Create a Classic change and optionally select it immediately |
+| Next step & resume | `next <name> [--details] [--continue] [--json]` | Inspect the next action and Run handle; `--continue` executes recorded internal steps automatically |
+| Entry checks & metadata | `check <name> <phase> [--recover] [--details]` / `artifacts <name>` / `scale <name>` / `restore <name> --confirmed` | Check phase entry and OpenSpec artifact dependencies, or restore a copied SDK Run from its checkpoint after confirmation |
+| Tasks & plans | `tasks <name> [--assign-ids]` / `task-complete <name> <task-id> --expect <rev>` / `sync-plan <name>` / `checkpoint <name> [--file <json>]` | Assign stable task IDs, verify and check off completed tasks, sync legacy plan checkboxes, or record collaboration checkpoints |
+| Design proposals & approval | `propose-design` / `decide-design` / `complete-design` / `revise-design` | Record a design proposal, submit user approval (`--proposal-hash`), register the Design Doc, or revise design by revision |
+| Build config, plan & completion | `propose-build --file <json>` / `decide-build` / `submit-plan --plan <ref> [--pause]` / `continue-plan` / `revise-plan` / `complete-build <name> --checks <file>` / `continue-build` / `continue-work` | Confirm execution config, submit an implementation plan (`--pause` pauses at `plan-ready`), complete Build with a platform check report, or continue a failed task from the preserved workspace |
+| Hotfix / Tweak escalation | `propose-escalation` / `decide-escalation --choice <continue\|upgrade>` | Record scope-escalation reasons and submit the user's decision |
+| Verify failure & reopen | `transition <name> verify-fail --reason <text>` / `reopen-verification --expected-revision <n>` | Record verification failure reasons, or cancel an unexecuted archive and reopen Verify |
+| Archive & delivery | `propose-archive` / `decide-archive --choice <local\|push\|pr\|reverify\|later>` / `complete-delivery <name> --commit <sha> [--pr-url <url>]` / `repair-archive` / `repair-delivery` / `decide-delivery-repair` | Propose archive and delivery, record user approval, verify the final Git commit and remote/PR state, or repair archive/delivery anomalies |
+
+Common examples:
 
 ```bash
+comet state init add-audit-log full --isolation branch --select
+comet state next add-audit-log --json
+comet state next add-audit-log --continue --json
+comet state tasks add-audit-log --assign-ids --json
+comet state task-complete add-audit-log T-001 --expect <revision>
+comet state complete-build add-audit-log --checks /tmp/build-checks.json
+comet state complete-delivery add-audit-log --commit <sha> --pr-url <url>
+```
+
+## Compatibility mode (Compat) commands
+
+Historical Compat changes and documentation archives in non-Git repositories use the legacy event-transition and check-recording commands:
+
+```bash
+# Advance phases by event
 comet state transition <change-name> open-complete
 comet state transition <change-name> design-complete
 comet state transition <change-name> build-complete
 comet state transition <change-name> verify-pass
 comet state transition <change-name> verify-fail
-comet state next <change-name>
-```
 
-`next` returns `NEXT: auto`, `NEXT: manual`, or `NEXT: done` based on phase, workflow, and `auto_transition`.
-
-## Record custom project command evidence
-
-If Comet cannot infer a build or verify command from npm, Maven, or Cargo, the Agent or CI script runs the project command and calls `record-check` to record the exit result:
-
-```bash
+# Record command results actually run by the Agent platform or CI
 comet state record-check <change-name> build --command "make release" --exit-code 0
 comet state record-check <change-name> verify --command "./scripts/verify" --exit-code 0 --cwd packages/api
+
+# Read/write fields, check off tasks, or verify delivery
+comet state get <change-name> phase workflow
+comet state set <change-name> verify_mode full
+comet state task-checkoff <file> <task-text>
+comet state delivery <change-name> --verify
 ```
 
-The record is bound to the current Run, command, working directory, and exit code. It is auditable evidence, not a way to skip build or verification, and must not describe a command that was not executed.
+Comet no longer automatically infers or runs project build commands such as npm, Maven, or Cargo. In Compat mode, the Agent platform or CI runs commands first and then records the command, working directory, and exit code via `record-check` for `guard` to verify; in default SDK mode, submit the platform check report via `--checks <file>` on `complete-build` or `guard`. Never record a command that was not actually executed.
 
-State rejects illegal transitions and protects machine-owned Run fields from direct edits. The packaged `comet-state.mjs` launcher remains for compatibility, but Agent instructions, scripts, and terminal troubleshooting should prefer `comet state`.
+## `next` output
+
+### Default SDK mode
+
+Running `comet state next <change-name> --json` returns the recovery path, project configuration, compact task status, current Run handle, and `nextAction` (add `--details` to expand the full task list, checkpoint contents, and complete Run history).
+
+With `--continue`, `comet state next <change-name> --continue --json` executes only recorded SDK commands and authorized internal steps; it stops immediately and returns guidance whenever the Agent needs to edit code or run checks, a user decision is required, execution fails, or an action needs reconciliation.
+
+### Compatibility mode (Compat)
+
+In text mode, `next` prints the next step based on `phase`, `workflow`, and `auto_transition`:
+
+```text
+NEXT: auto
+SKILL: comet-design
+```
+
+- `NEXT: auto`: Automatically invoke the next phase Skill.
+- `NEXT: manual`: Print a HINT for the user to trigger the next step manually (only when `auto_transition: false`).
+- `NEXT: done`: Workflow complete (`SKILL` line omitted).
+
+`auto_transition: false` controls only whether the next Skill is invoked automatically; it does not block the completed phase transition itself.
+
+## State constraints
+
+`comet state` rejects illegal transitions, such as leaving `build` in a full workflow when required build fields are missing or platform checks have not passed. It also protects machine-owned Run fields from direct edits.
+
+<Note>
+  The packaged <code>comet-state.mjs</code> launcher remains for compatibility, but Agent instructions, scripts, and terminal troubleshooting should prefer <code>comet state</code>.
+</Note>

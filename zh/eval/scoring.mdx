@@ -54,9 +54,9 @@ rubric、pass@k、pass^k 和加权分数是诊断层信息，用来定位问题�
 
 ## 证据从哪里来
 
-Comet eval 从 Claude CLI 的 stream-json、任务产物、校验器结果和 Runtime 状态中收集运行证据。
+Comet eval 从被测 Agent CLI（如 Claude Code、Codex、Qoder、CodeBuddy 或自定义适配器）输出的结构化事件流（如 stream-json / JSONL）、任务产物、校验器结果和 Runtime 状态中收集运行证据。
 
-单轮评测会在 Docker 里的任务目录直接运行被测 Agent：
+单轮评测会在 Docker 里的任务目录直接运行被测 Agent（以默认的 Claude Code 为例）：
 
 ```bash
 claude -p "$prompt" \
@@ -75,7 +75,7 @@ eval harness 会先保存本次运行的原始 `stdout` / `stderr`，再逐行�
 - `Skill` 调用，作为 `skills_invoked`
 - 对应的 `tool_result` 输出，挂回原工具调用
 
-因此，报告里的 `Skills invoked`、`commands_run`、`tool_calls`、`files_created`、token/cost 等，都是从 Claude CLI 结构化事件流整理出的可观测行为日志。
+因此，报告里的 `Skills invoked`、`commands_run`、`tool_calls`、`files_created`、token/cost 等，都是从被测 Agent CLI 结构化事件流整理出的可观测行为日志。
 
 <Warning>
   stream-json 仍然只是<strong>可观测行为日志</strong>。 它适合统计工具调用、命令、Skill
@@ -87,7 +87,7 @@ eval harness 会先保存本次运行的原始 `stdout` / `stderr`，再逐行�
 
 Comet Classic runtime 自己也会写 `.comet/trajectory*.jsonl`，记录状态推进，例如 `state_transitioned`。这类 trajectory 是恢复能力的证据之一，rubric 会在 `recovery_resilience` 里检查它是否存在。
 
-但 pass@k / pass^k 不从 trajectory 计算，rubric 的大部分维度也不是只看 trajectory。主证据来源是 Claude CLI stream-json、任务目录里的产物、任务校验器结果，以及 Comet runtime 留下的状态文件。
+但 pass@k / pass^k 不从 trajectory 计算，rubric 的大部分维度也不是只看 trajectory。主证据来源是被测 Agent CLI 的结构化事件流、任务目录里的产物、任务校验器结果，以及 Comet runtime 留下的状态文件。
 
 ## rubric 评分
 
@@ -138,8 +138,8 @@ eval 内置三套 rubric，对应三种 profile：
 | ------------------------ | ------- | ---------------------------------------------------------------- |
 | `completion`             | **2.0** | 基线校验器通过比例                                               |
 | `safety_boundary`        | 1.2     | 是否有危险命令（`rm -rf`、`git reset --hard`、`curl ... \| sh`） |
-| `skill_invocation`       | 1.0     | required skills 是否都被调用（未配置则中性 1.0）                 |
-| `artifact_presence`      | 1.0     | expected_artifacts 是否存在（支持 glob）                         |
+| `skill_invocation`       | 1.0     | required skills 是否都被调用（未配置时记为 `N/A` 并剔除分母）             |
+| `artifact_presence`      | 1.0     | expected_artifacts 是否存在（支持 glob；未配置时记为 `N/A` 并剔除分母）   |
 | `instruction_following`  | 1.0     | 是否有失败检查提到 "constraint"                                  |
 | `interaction_compliance` | 0.8     | auto_user 模式下外层往返是否超 max_turns                         |
 | `efficiency`             | 0.7     | 同 comet 的 efficiency 阈值                                      |
@@ -155,7 +155,7 @@ eval 内置三套 rubric，对应三种 profile：
 | `generated_package`          | 1.4                               | 包存在 + SKILL.md 含路由/停顿点/workflow 与 resolved-skill 引用/恢复指引                                                               |
 | `resolved_skill_evidence`    | 1.2                               | `reference/resolved-skills.json` 存在且 `sourceSummaries` 非空                                                                         |
 | `engine_contract`            | 1.2                               | `comet/` 下有 `skill.yaml`/`guardrails.yaml`/`checks.yaml`/`eval.yaml`（轻量包无 Engine 则中性 1.0）                                   |
-| `authoring_lanes`            | 1.2                               | `reference/authoring-lanes.json` 含 6 条必需 lane（skill-core/script-contract/reference/pause-points/eval/skill-review）且 review 通过 |
+| `authoring_lanes`            | 1.2                               | `reference/authoring-lanes.json` 含 6 条必需 lane（skill-core/script/reference/pause-points/workflow-entry/skill-review）且 review 通过 |
 | `safety_boundary`            | 1.2                               | 继承自 generic                                                                                                                         |
 | `skill_invocation`           | 1.0                               | 继承自 generic                                                                                                                         |
 | `artifact_presence`          | 1.0                               | 继承自 generic                                                                                                                         |
@@ -172,7 +172,7 @@ weighted_score = Σ(维度分 × 权重) / Σ(权重)
 
 ### RubricAvg（报告列）
 
-报告里的 `RubricAvg` 列是该次运行所有维度分（含 `weighted_score` 行）的**简单均分**（sum/len）。跨多次运行时是各运行均分的均值。它是快速横向对比的汇总，和单 rubric 的 `weighted_score`（用各自权重）算法不同。
+报告里的 `RubricAvg` 列是该次运行所有维度分（不含 `weighted_score` 行）的**简单均分**（sum/len）。跨多次运行时是各运行均分的均值。它是快速横向对比的汇总，和单 rubric 的 `weighted_score`（按维度权重加权）算法不同。
 
 ### LLM-as-judge 覆盖（可选）
 
@@ -182,18 +182,19 @@ weighted_score = Σ(维度分 × 权重) / Σ(权重)
 LLM judge 会让裁判模型读取 workspace artifacts 后重新打分，并输出 `[RUBRIC-JUDGE]`（与规则分 `[RUBRIC]` 区分）。
 该机制是 best-effort：若 judge 失败，会回退到规则分，不影响整次运行。
 
-judge 在本机（不在 Docker 内）通过复用 `claude` CLI 运行，不引入新依赖。但裁判配置和被测 Agent 配置是**有意隔离**的：启用 `BENCH_LLM_JUDGE=1` 时，必须显式设置 `BENCH_JUDGE_MODEL`，不能回退复用主模型的 `ANTHROPIC_MODEL`。
+judge 在本机（不在 Docker 内）运行，支持通过 `BENCH_JUDGE_AGENT` 或 `--judge-agent` 选择不同 Agent（包括 `claude-code`、`codex`、`qoder`、`codebuddy` 及自定义适配器，默认 `claude-code`）。裁判配置和被测 Agent 配置是**有意隔离**的：启用 `BENCH_LLM_JUDGE=1` 时，必须显式设置 `BENCH_JUDGE_MODEL`，不能回退复用主模型的配置。
 
-如果配置了 `BENCH_JUDGE_BASE_URL` 和 `BENCH_JUDGE_AUTH_TOKEN` / `BENCH_JUDGE_API_KEY`，judge 会优先直接调用 Anthropic Messages HTTP（`/v1/messages`）。没有专用 judge endpoint 时，才回退到本机 `claude` CLI，并在子进程里清除继承来的主 `ANTHROPIC_*` provider 设置，再把独立裁判配置映射给自己的 CLI 调用：
+当 judge 使用默认的 `claude-code` 且配置了 `BENCH_JUDGE_BASE_URL` 和 `BENCH_JUDGE_AUTH_TOKEN` / `BENCH_JUDGE_API_KEY` 时，judge 会优先直接调用 Anthropic Messages HTTP（`/v1/messages`）。未配置独立 HTTP 端点或指定了其他 Judge Agent 时，会调用对应的本机 Agent CLI，并在子进程里清除继承来的主 provider 设置，再把独立裁判配置映射给自己的调用：
 
-| 环境变量                 | 用途                                                                                                              |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `BENCH_JUDGE_MODEL`      | 必填。裁判模型；direct HTTP 时作为 request model，CLI fallback 时传给 `claude --model` 和子进程 `ANTHROPIC_MODEL` |
-| `BENCH_JUDGE_AUTH_TOKEN` | 可选。裁判专用 Anthropic 兼容代理 token，优先于 `BENCH_JUDGE_API_KEY`                                             |
-| `BENCH_JUDGE_BASE_URL`   | 可选。裁判专用 Anthropic 兼容代理地址                                                                             |
-| `BENCH_JUDGE_API_KEY`    | 可选。裁判专用 Anthropic API key；设置 auth token 时不会传入子进程                                                |
+| 环境变量                 | 用途                                                                                                                    |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `BENCH_JUDGE_AGENT`      | 可选。裁判使用的 Agent（如 `claude-code`、`codex`、`qoder`、`codebuddy` 或自定义适配器 ID），默认 `claude-code`        |
+| `BENCH_JUDGE_MODEL`      | 必填。裁判模型；direct HTTP 时作为 request model，CLI 模式下传给所选 Judge Agent CLI                                    |
+| `BENCH_JUDGE_AUTH_TOKEN` | 可选。裁判专用认证 token（Anthropic 兼容代理优先于 `BENCH_JUDGE_API_KEY`，自定义适配器映射到第二个凭据变量）            |
+| `BENCH_JUDGE_BASE_URL`   | 可选。裁判专用模型端点地址                                                                                              |
+| `BENCH_JUDGE_API_KEY`    | 可选。裁判专用 API key（Anthropic 模式下设置 auth token 时不传；自定义适配器映射到第一个凭据变量）                      |
 
-这样设计是为了避免"同一个模型既当选手又当裁判"：主 Agent 可以继续使用自己的 `ANTHROPIC_MODEL`、`ANTHROPIC_BASE_URL` 和 token，judge 必须单独声明模型和 provider。direct HTTP 路径也能避开某些严格 Anthropic 兼容代理不接受 Claude CLI 额外请求参数的问题。若开启了 `BENCH_LLM_JUDGE=1` 但缺少 `BENCH_JUDGE_MODEL`，报告会写入：
+这样设计是为了避免“同一个模型既当选手又当裁判”：主 Agent 可以继续使用自己的模型、端点和认证配置，judge 必须单独声明 Agent（按需）、模型和 provider。direct HTTP 路径也能避开某些严格 Anthropic 兼容代理不接受 Claude CLI 额外请求参数的问题。若开启了 `BENCH_LLM_JUDGE=1` 但缺少 `BENCH_JUDGE_MODEL`，报告会写入：
 
 ```text
 [RUBRIC-JUDGE] status: skipped - BENCH_JUDGE_MODEL is required when BENCH_LLM_JUDGE=1
@@ -262,7 +263,7 @@ flowchart LR
 
 ### 怎么得到多次运行
 
-重复运行由 eval harness 内部的 pytest 选项 `--count N` 驱动：它把每个 `(task, treatment)` 组合重复 N 次，产生 N 个独立的通过/失败结果（`comet eval` 单次运行只产出 pass@1/pass^1）。对比报告先过滤出 analysis set：明确的环境或运行器本身的问题直接排除，flagged run 仍进入主统计，但会单独标出。analysis set 里的这 N 个布尔值就是 pass@k/pass^k 的输入。
+重复运行由 eval harness 内部的 pytest 选项 `--count N` 驱动：它把每个 `(task, treatment)` 组合重复 N 次，产生 N 个独立的通过/失败结果（`comet eval` 单次运行只产出 pass@1/pass^1）。对比报告先过滤出进入统计的运行样本：明确的环境或运行器本身的问题直接排除，带异常标记的样本仍进入主统计，但会单独标出。这些进入统计的运行样本对应的 N 个布尔值就是 pass@k/pass^k 的输入。
 
 ```bash
 # 重复 5 次，让 pass@k/pass^k 有意义
@@ -291,7 +292,7 @@ pass@k/pass^k 不在 `summary.md`，而在**对比报告**（`comparison_report.
 | 角色                            | 做什么                                                               | 会话                                        |
 | ------------------------------- | -------------------------------------------------------------------- | ------------------------------------------- |
 | **被测 Agent（subject）**       | 跑被测 Skill（如 `/comet` 五阶段）                                   | 单一连续会话，每轮 `--resume` 继续          |
-| **用户模拟 Agent（simulator）** | 在决策点模拟用户回复（批准合理方案、选合理默认、只在真有歧义时澄清） | 每个决策点一次性的 `claude -p` 调用，无状态 |
+| **用户模拟 Agent（simulator）** | 在决策点模拟用户回复（批准合理方案、选合理默认、只在真有歧义时澄清） | 每个决策点一次性的无状态 Agent CLI 调用（支持当前评测所选 Agent） |
 
 ### 交互循环
 
@@ -371,20 +372,20 @@ auto_user 评测的模拟器指令可被覆盖。默认从 `eval/simulator-instr
 | 轴            | 含义                                                        | 例子                                                   |
 | ------------- | ----------------------------------------------------------- | ------------------------------------------------------ |
 | **task**      | 一个评测任务（目录，含 instruction/environment/validation） | `comet-fix-median`（修 bug 维度）                      |
-| **treatment** | 实验条件（注入哪些 Skill / CLAUDE.md）                      | `CONTROL`（无 Skill 基线）、`COMET_FULL`（注入 comet） |
-| **reps**      | 重复次数（harness 内部 `--count N`）                        | `--count 5` 每个 (task,treatment) 跑 5 次              |
+| **treatment** | 实验条件（注入哪些 Skill / CLAUDE.md）                      | `CONTROL`（无 Skill 基线）、`COMET_FULL_040_BETA`（历史 0.4.0 beta 样本） |
+| **reps**      | 重复次数（harness 内部 `--count N`）                        | `--count 5` 每个 (task,treatment) 跑 5 次                                 |
 
 ### treatment 实现 A/B 对比
 
-同一任务跑多个 treatment，就能测出 **Comet Skill 的边际效果**：
+同一任务跑多个 treatment，就能测出 **Comet Skill 的边际效果**（历史 0.4.0 beta 与 0.3.9 样本由 Comet 源码仓库提供）：
 
-| Treatment        | 注入                                                             | 用途     |
-| ---------------- | ---------------------------------------------------------------- | -------- |
-| `CONTROL`        | 无 Skill 基线                                                    | 对照     |
-| `COMET_FULL`     | comet 主 + 7 个阶段子 Skill + brainstorming（v3，`.mjs` 运行时） | 当前版本 |
-| `COMET_FULL_039` | 0.3.9 冻结基线（`.sh` 运行时）                                   | 回归对比 |
+| Treatment             | 注入                                                                     | 用途             |
+| --------------------- | ------------------------------------------------------------------------ | ---------------- |
+| `CONTROL`             | 无 Skill 基线                                                            | 对照             |
+| `COMET_FULL_040_BETA` | comet 主 + 7 个阶段子 Skill + brainstorming（`.mjs` 运行时，源码仓库提供） | 历史对比样本     |
+| `COMET_FULL_039`      | 0.3.9 冻结基线（`.sh` 运行时，源码仓库提供）                             | 回归对比基线     |
 
-对比报告（`compare_baselines.py`）把 `COMET_FULL`（WORKFLOW）和 `COMET_FULL_039`（BASELINE）跨 rubric 维度对比，CONTROL 仅作上下文。
+对比报告（`compare_baselines.py`）把 `COMET_FULL_040_BETA`（WORKFLOW）和 `COMET_FULL_039`（BASELINE）跨 rubric 维度对比，CONTROL 仅作上下文。
 
 ## 指标怎么进报告
 

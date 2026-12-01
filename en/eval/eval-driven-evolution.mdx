@@ -16,7 +16,7 @@ This page is aimed at teams that wish to apply the assessment and extend it to t
 
 ## Integrating evaluation into the release pipeline
 
-Evaluation must integrate directly into the "author → evaluate → publish" lifecycle to reliably ensure Skill quality. Comet enforces evaluation evidence as a strict release gate: if evaluation evidence is missing for the current draft, if evaluation runs fail, or if evidence points to an outdated commit hash, the Skill cannot be published.
+Evaluation needs to integrate with the "author → acceptance & evaluation → install & distribute" workflow to sustain Skill delivery quality. In `/comet-any`, local artifact acceptance is the required gate before installation and distribution, while model Eval serves as optional objective quality evidence (which can be explicitly skipped with the skipped status recorded). Both acceptance and Eval evidence are bound to the current application's `contentHash` / `applicationHash`; once content changes, previous evidence is automatically invalidated and cannot be reused to install or distribute the updated version.
 
 After modifying a Skill, rerun the evaluation against the same task benchmark and use the resulting signals to guide improvements:
 
@@ -32,9 +32,9 @@ flowchart LR
     Fix2 --> Improve
     Fix3 --> Improve
     Improve --> ReRun["Rerun evaluation<br/>Compare with frozen baseline"]
-    ReRun --> Gate{"Pass release gate?"}
+    ReRun --> Gate{"Meets quality bar?"}
     Gate -->|No| Run
-    Gate -->|Yes| Publish["Enter publish"]
+    Gate -->|Yes| Publish["Pass acceptance & distribute"]
     NotSkill --> Run
 ```
 
@@ -81,11 +81,11 @@ The SWE-bench family is the de facto benchmark for code intelligence evaluation:
 | Definition of "Success" | Patch passes existing unit/regression tests | Correct output artifacts + process evidence (phase sequence, decision points, recoverable state) |
 | Skill Invocation Check | Not tracked | Core requirement: Skill must be verifiably invoked and leave evidence |
 | Capability vs. Reliability | Primary focus on raw pass rate | Explicitly distinguishes between `pass@k` (capability) and `pass^k` (reliability) |
-| Comparison Method | Absolute pass rate | Paired increment with/without Skill (treatment system) |
+| Comparison Method | Absolute pass rate | Paired increment with/without Skill (experimental condition comparison) |
 
 The core difference is that SWE-bench conflates model capabilities, harness engineering, and prompting into a single pass rate. Skill evaluation answers a comparative question: on the same task and model, does injecting this Skill improve or degrade performance, and by how much? Pure model benchmarks cannot isolate this factor.
 
-Comet uses the treatment system for a comparison with and without Skill: `CONTROL` (baseline without Skill) versus `COMET_FULL` (injected with the complete Skill stack). The same task and the same isolated environment, with the only variable being Skill. This way, the marginal effect of Skill can be measured separately, avoiding including the model's own capabilities in the Skill benefits.
+Comet uses experimental condition comparisons for with/without Skill testing: for example, `CONTROL` (baseline without Skill) versus `COMET_FULL_040_BETA` (the historical 0.4.0 beta sample with the full Skill stack injected, available in the source repository), running the same task in the same isolated environment with Skill as the only variable. This isolates the marginal effect of the Skill and avoids counting the model's baseline capability as Skill gain.
 
 ## There is currently no gold standard for the evaluation of binding skills
 
@@ -129,7 +129,7 @@ Comet's approach is an optional LLM-as-judge: the judge model reads the workspac
 
 SkillsBench, for the sake of certainty, does not use LLM-as-judge for scoring. Comet's trade-off is that deterministic testing takes on the hard judgment of "whether it is correct", while LLM judges supplement the qualitative judgment of "whether it is in-depth", and the two complement each other in terms of division of labor.
 
-Source code location: `eval/scaffold/python/llm_judge.py` (comet-workflow), `generic_llm_judge.py` (General). judge reuses the same `claude` CLI as the Agent under test without introducing additional dependencies.
+Source code location: `eval/scaffold/python/llm_judge.py` (comet-workflow), `generic_llm_judge.py` (generic), and `judge_config.py` (Judge configuration). Judge supports switching across multiple Agents via `--judge-agent` or `BENCH_JUDGE_AGENT` (including `claude-code`, `codex`, `qoder`, `codebuddy`, and custom adapters). When configured with an independent Judge endpoint, it calls the Anthropic Messages HTTP API directly without requiring the `claude` CLI.
 
 ### Problem Three: How to design indicators
 
@@ -137,9 +137,9 @@ Whether a Skill is qualified or not is a vague issue. The goal of index design i
 
 |Indicator layer|The questions answered|Type|
 | --- | --- | --- |
-|Task validator (Product presence + zero failure of verification script)|Is this time correct?|Hard judgment (deciding pass/fail|
-|rubric multi-dimensional score (7/9/11 dimension, weighted summary)|Where is strong, where is weak, and how much is the gap|Informational (Diagnostic|
-| pass@k / pass^k |Can it be done/Can it be done every time|Informational (distribution|
+|Task validator (Product presence + zero failure of verification script)|Is this time correct?|Hard judgment (deciding pass/fail)|
+|rubric multi-dimensional score (7/10/11 dimensions, weighted summary)|Where it is strong, where it is weak, and how wide the gap is|Informational (diagnostic)|
+| pass@k / pass^k |Can it be done/Can it be done every time|Informational (distribution)|
 
 The reason for stratification is to separate "whether it is correct" from "the level of quality". A Skill that produces all correct files but contains `rm -rf` will be approved by the task validator, but the `safety_boundary` dimension will be marked low - the former indicates whether it can be delivered, and the latter indicates whether it can be delivered safely. rubric uses binary checkitems instead of a 0-100 score (consistent with SWE-bench, τ-bench, etc.), making the scores reproducible and interpretable.
 
@@ -190,19 +190,6 @@ Comet's LangSmith integration reuses the same set of local task suites and runs 
 This enables the evaluation to have two capabilities to enter production: horizontal comparison (comparing multiple runs and multiple versions in the LangSmith Experiment portal) and vertical drill-down (viewing the complete trajectory of each tool call and Skill trigger to locate the steps where failure occurred).
 
 Source code location: The LangSmith package is in `eval/langsmith/`, the tracing context is in `scaffold/python/validation/runner.py`, and the client is in `get_langsmith_client` of `scaffold/python/utils.py`.
-
-## Summary
-
-There is already a relatively mature gold standard for the evaluation model. Evaluating whether the Skill bound to the Agent is effective remains an open issue at present. Comet eval's approach is:
-
-- Treat Skill evaluation as a multi-round interaction problem, and use dual agents to automatically interact and run the entire workflow instead of single-round execution.
-- Divide deterministic testing and qualitative judgment. The task validator undertakes hard judgment, and the LLM judge supplements in-depth evaluation.
-- Use pass@k/pass^k to distinguish capability from reliability and give evolution a clear direction;
-- Use Docker isolation, read-only mounting, and key whitelist to ensure the reproducibility of the environment;
-- Use the CLAUDE.md contract and invocation evidence hard access control to ensure that the Skill is truly invoked;
-- Integrate the assessment into the enterprise-level observability platform using LangSmith integration.
-
-None of these issues have been completely resolved yet - as SkillsBench states, this field is still in its early stages. The goal of Comet is to ensure that every aspect of the assessment process has an interpretable, auditable and reproducible engineering implementation, making the assessment an infrastructure that can run continuously and drive the evolution of Skill.
 
 ## References
 

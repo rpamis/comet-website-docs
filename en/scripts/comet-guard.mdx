@@ -3,7 +3,7 @@ title: "comet guard"
 description: "Check whether the open, design, build, verify, and archive phases meet the advancement conditions."
 ---
 
-`comet guard` is a stable phase check command. It will check the files, fields and validation evidence required for the current phase.
+`comet guard` is the phase check command for Classic. It checks the files, fields, and validation evidence required for the current phase to decide whether the change can advance.
 
 <Note>
   The commands on this page are called by the Agent behind the scenes. You do not run them yourself. In day-to-day work you just enter <code>/comet</code> in the conversation, answer the Agent's questions, or say "continue". This page is for troubleshooting in a terminal, writing scripts, or integrating another Agent platform.
@@ -11,29 +11,49 @@ description: "Check whether the open, design, build, verify, and archive phases 
 
 ## Basic usage
 
+General syntax:
+
 ```bash
-comet guard <change-name> <phase>
-comet guard <change-name> <phase> --apply
+comet guard <change-name> <open|design|build|verify|archive> [--apply]
 ```
 
-Without `--apply`, `comet guard` only checks conditions without modifying state, and you can also run it directly in a terminal. With `--apply`, it calls `comet state transition` to advance the phase after all checks pass; phase Skills invoke this form at the end of each phase.
+New Classic changes (default SDK mode) pass the corresponding evidence and approval options at each phase:
+
+```bash
+# Design: validate design proposal, handoff, and Design Doc; --apply requires the matching approval hash
+comet guard <change-name> design --design-doc <repo-relative-ref> [--apply --approval-hash <sha256>]
+
+# Build: validate task completion status and Agent platform check report
+comet guard <change-name> build [--apply --checks <checks-json-file> --session <builder-execution-ref>]
+
+# Verify: validate verification report and platform check report
+comet guard <change-name> verify --report <repo-relative-ref> [--apply --checks <checks-json-file>]
+
+# Archive: validate approved delivery and current Verify evidence; --apply runs pre-checks and one OpenSpec archive
+comet guard <change-name> archive [--apply]
+```
+
+Without `--apply`, `comet guard` runs a read-only preview without advancing phases or changing state, so you can also run it directly in a terminal. With `--apply`, it advances to the next phase only after every condition and report check passes (in legacy Compat mode, it triggers the corresponding `comet state transition`). Do not poll `guard` to inspect state; use `comet state next <change-name>` to check the next step.
 
 ## Common checks
 
-- open: Whether the proposal, design, tasks, and delta spec are complete.
-- design: Whether the Design Doc exists.
-- build: Whether `build_mode`, `isolation`, `tdd_mode`, `review_mode`, and related fields meet constraints, plus running the automatically detected project build checks.
-- verify: Whether the verification report and verification result are valid.
-- archive: Whether verification has passed and final confirmation is recorded.
+- **open**: Whether `proposal.md`, `tasks.md`, and any required `design.md` and delta specs are complete.
+- **design**: Whether the Design Doc exists; in SDK mode, also verifies the current proposal, handoff record, and user approval hash (`--approval-hash`).
+- **build**: Whether `build_mode`, `isolation`, `tdd_mode`, `review_mode`, and task completion status satisfy constraints, and verifies the submitted platform check report (`--checks` and `--session` in SDK mode; latest `record-check` in Compat mode).
+- **verify**: Whether the verification report (`--report`) and platform check report are complete and passing; failed checks or missing reports will not advance the Run.
+- **archive**: Whether verification has passed and user archive/delivery approval is recorded; SDK `--apply` runs filesystem archiving once, leaving Git commit, push, and PR creation to the separate delivery action.
 
-## Build checks
+## Build and verification checks
 
-During the build phase, `comet guard` no longer reads `build_command` or `verify_command` configuration fields. Instead, it detects build commands from project files such as `package.json` (`npm run build`), Maven, or Cargo.
+In both default SDK mode and compatibility (Compat) mode, **`comet guard` no longer infers or executes any project build or test commands** (it does not run `npm run build`, Maven, or Cargo automatically), and it no longer reads `build_command` or `verify_command` configuration fields (if either field remains in a legacy state file, it is rejected as an unknown field).
 
-If `build_command` or `verify_command` remains in a change's `.comet.yaml`, `comet guard` rejects it as an unknown field. Put fixed team-level verification commands in your project's own scripts. When Comet cannot infer the entry point automatically, the Agent or CI script runs the command first and then records the evidence with `comet state record-check`; `comet guard` verifies that record.
+Actual builds and tests are run directly by Agent platform tools (or CI scripts), with timeouts, cancellation, and process cleanup handled by the execution environment, and the results are then submitted to Comet for verification:
+
+- **Default SDK mode**: Write the executed commands and results to a JSON file and pass it via `comet guard <change-name> build --apply --checks <file>`, `comet state complete-build <change-name> --checks <file>`, or `comet guard <change-name> verify --report <ref> --apply --checks <file>`.
+- **Compatibility mode (Compat)**: After running commands, call `comet state record-check <change-name> <build|verify> --command ... --exit-code ...`; `guard` verifies only the latest record for the current Run and phase.
 
 <Warning>
-  When guard fails, do not forcibly change the status to bypass it. Fix the missing evidence or return to the corresponding phase first.
+  When guard fails, do not edit state directly to bypass it. Supply the missing evidence or return to the corresponding phase first.
 </Warning>
 
 <Note>

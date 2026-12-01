@@ -3,7 +3,7 @@ title: "open 阶段"
 description: "了解 Classic open 阶段如何澄清需求、选择工作区隔离模式并创建规范的 OpenSpec change。"
 ---
 
-open 阶段的核心任务是把你的原始想法整理成可执行的开发变更：探索需求、厘清业务边界、生成 proposal / design / tasks 文档，并初始化状态机。在此期间，你会经历一段**引导式需求确认对话**：Comet 会围绕你的目标提问，确认双方理解一致后再写入文档。
+open 阶段的核心任务是把你的原始想法整理成可执行的开发变更：探索需求、厘清业务边界、按 schema 依赖生成 proposal / tasks（按需生成 design）文档，并初始化状态文件。在此期间，你会经历一段**引导式需求确认对话**：Comet 会围绕你的目标提问，确认双方理解一致后再写入文档。
 
 <Tip>
   日常开发直接输入 <code>/comet</code> 即可。当项目配置为 Classic 时，系统会自动通过 <code>/comet-classic</code> 路由根据文件状态调用 <code>/comet-open</code>。本文详细介绍该阶段的底层运作机制。
@@ -17,12 +17,12 @@ open 阶段的核心任务是把你的原始想法整理成可执行的开发变
 
 系统每次被调用时都直接扫描磁盘上的真实文件状态（不依赖聊天历史），并按以下规则路由到 open 阶段：
 
-| 触发条件                                                     | 系统的实际响应                              |
-| ------------------------------------------------------------ | ------------------------------------------- |
-| 路由判定为 `full` 且当前项目中无任何活跃变更                 | 自动调用 `/comet-open` 开启全新变更          |
-| 路由判定为 `full`，但已有活跃变更且输入中未指明目标          | 暂停并询问：是继续未完变更，还是创建新变更  |
-| 活跃变更的 `.comet.yaml` 状态机缺失                          | 自动调用 `/comet-open` 补齐状态文件并接管   |
-| 置信度不足、存在多个待恢复变更，或存在模式冲突               | 暂停，等待你明确确认                      |
+| 触发条件                                                       | 系统的实际响应                                                                       |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 路由判定为 `full` 且当前项目中无任何活跃变更                   | 自动调用 `/comet-open` 开启全新变更                                                  |
+| 路由判定为 `full`，但已有活跃变更且输入中未指明目标            | 暂停并询问：是继续未完变更，还是创建新变更                                           |
+| 存在未由 Comet 管理的 OpenSpec 目录（缺状态文件）              | 不会自动接管；需在 `/comet` 中明确指定该 change 并确认 workflow 后，再由 `/comet-open` 初始化状态文件 |
+| 置信度不足、存在多个待恢复变更，或存在模式冲突                 | 暂停，等待你明确确认                                                                 |
 
 在日常开发中，输入 `/comet` 并附带需求描述即可。系统在 open 阶段完成后会自动流转至 design 阶段，详见 [自动推进机制](/zh/concepts/auto-transition)。
 
@@ -54,22 +54,22 @@ flowchart TD
     S1a -->|是| Stop1["停顿点 2：PRD 拆分预检查<br/>三选一决策"]
     S1a -->|否| S1sum["生成结构化澄清摘要<br/>包含 5 个核心要素"]
     Stop1 --> S1sum
-    S1sum --> S2["加载 openspec-new-change<br/>推导规范的英文变更标识"]
-    S2 --> S2b{"停顿点 3：工作区隔离决策<br/>current / branch / worktree"}
-    S2b --> S3["状态机校验 + 文档完整性核验"]
+    S1sum --> S2b{"停顿点 3：工作区隔离决策<br/>current / branch / worktree"}
+    S2b --> S2["加载 openspec-new-change<br/>创建 change 并按 schema 生成规格文档"]
+    S2 --> S3["状态机校验 + 文档完整性核验"]
     S3 --> Stop4["停顿点 4：全局审阅并最终确认"]
-    Stop4 --> Exit["运行 comet guard <name> open --apply<br/>推进放行到下一阶段"]
+    Stop4 --> Exit["运行 comet guard <name> open --apply --approval-hash <hash><br/>推进放行到下一阶段"]
 ```
 
 <p align="center">
   <img
     src="/assets/open-phase-illustrations/01-idea-to-artifacts-funnel.png"
-    alt="小鱼把模糊想法经过澄清和确认整理成 proposal、design 和 tasks 三份文档"
+    alt="小鱼把模糊想法经过澄清和确认整理成 proposal、design 和 tasks 规格文档"
     width="800"
   />
 </p>
 
-<p align="center">open 阶段将模糊的想法提炼为三份可执行的 OpenSpec 规格产物</p>
+<p align="center">open 阶段将模糊的想法提炼为可执行的 OpenSpec 规格产物</p>
 
 ### 第一步：需求探索与范围澄清
 
@@ -99,25 +99,25 @@ Comet 调用 `openspec-explore`，**围绕你的核心目标展开针对性探�
 
 ### 停顿点 3：工作区隔离决策
 
-在正式生成规格文档与状态机之前，系统会提示你选定工作区隔离模式（这项决定必须在 open 阶段确定，不能留到编码阶段）：
+在调用 `openspec-new-change` 创建变更目录与状态文件（`comet-state.yaml`）**之前**，系统会先完成工作区准备与隔离模式判断（这项决定必须在 open 阶段确定，不能留到编码阶段）：
 
-| 隔离模式   | 详细机制与适用场景                           |
-| ---------- | -------------------------------------------- |
-| `current`  | 直接在当前分支开发，并绑定当前 Git 分支      |
+| 隔离模式   | 详细机制与适用场景                       |
+| ---------- | ---------------------------------------- |
+| `current`  | 直接在当前分支开发，并绑定当前 Git 分支  |
 | `branch`   | 在本地仓库中新建独立的分支，并和你确认分支名 |
 | `worktree` | 创建完全独立的工作区，适合多任务并行开发 |
 
-选定后，选择结果会写入 `isolation`，对应的 Git 分支记录为 `bound_branch`。后续各阶段的守卫会拦截意外的分支切换。hotfix 与 tweak 预设默认采用 `current`。
+`full`、`hotfix` 与 `tweak` 三种流程统一按工作区准备规则判断：当前工作区干净、无分支冲突且未表达并行诉求时，默认直接使用 `current`；已明确并行意图时直接选用 `worktree`；需要隔离选择时则一次性提供三种选项。选定后，结果会写入 `isolation`，对应的 Git 分支记录为 `bound_branch`，后续各阶段的守卫会拦截意外的分支切换。
 
 需求和命名都明确时，系统会自动推导规范的 **kebab-case 英文标识**（如 `avatar-upload`）并直接展示；只有在存在分歧，或名称与既有变更冲突时才会单独提问。
 
 ### 第二步：规范生成规格文档
 
-Comet 加载 `openspec-new-change`。在标准全流程中，**默认禁止使用一键式全量生成**（`openspec-propose`），Agent 必须按 proposal → design → tasks 的顺序依次生成：
+工作区就绪后，Comet 加载 `openspec-new-change` 创建 change，并初始化状态文件（新 change 为 `comet-state.yaml`，历史 change 兼容 `.comet.yaml`）。在标准全流程中，**默认禁止使用一键式全量生成**（`openspec-propose`），Agent 必须通过 Comet 适配器按当前 schema 的依赖闭包依次生成所需文档（`proposal`、`tasks`，以及 schema 要求的 `design` 与增量 Spec）：
 
-1. 刷新状态机：`openspec status --change "<name>" --json`；
-2. 拉取生成指令：`openspec instructions proposal|design|tasks --change "<name>" --json`；
-3. 解析依赖关系，套用标准模板和项目规则（不生搬硬套冗余信息），再写入指定的输出路径；
+1. 刷新状态机：`comet classic openspec --agent-json -- status --change "<name>"`；
+2. 拉取生成指令：`comet classic openspec --agent-json -- instructions proposal|design|tasks --change "<name>"`；
+3. 解析 schema 依赖关系，套用标准模板和项目规则（不生搬硬套冗余信息），再写入指定的输出路径；
 4. 每生成一份文档都校验一次。
 
 <Warning>
@@ -126,27 +126,27 @@ Comet 加载 `openspec-new-change`。在标准全流程中，**默认禁止使�
 
 ### 第三步：状态验证与内容完整性自检
 
-文档生成后，Agent 在后台调用 `comet state check <name> open`，逐一复核三份核心文件在磁盘上是否真实存在且内容完整：proposal（背景与边界）、design（架构与选型）、tasks（可执行任务列表）。任何一项缺失或空白，流程都会拒绝放行。
+文档生成后，Agent 在后台调用 `comet state check <name> open`，按当前 schema 依赖闭包复核必需文件在磁盘上是否真实存在且内容完整：`proposal.md`（背景与边界）、`tasks.md`（可执行任务列表），以及 schema 要求的 `design.md` 与增量 Spec。任何必需项缺失或空白，流程都会拒绝放行。
 
 ### 停顿点 4：全局审阅并最终确认
 
-Comet 把三份文档的核心内容整理后呈现给你：
+Comet 把核心规格文档的要点整理后呈现给你：
 
-| 选项                   | 实际效果                                   |
-| ---------------------- | ------------------------------------------ |
+| 选项                       | 实际效果                                   |
+| -------------------------- | ------------------------------------------ |
 | **确认无误，进入下一阶段** | 规格符合预期，守卫放行进入后续阶段         |
-| **需要进一步调整**     | 根据你的反馈修订对应文件，再次呈现供你审阅 |
+| **需要进一步调整**         | 根据你的反馈修订对应文件，再次呈现供你审阅 |
 
 ### 阶段退出：放行推进
 
-你确认文档后，Agent 在后台运行阶段守卫 `comet guard <change-name> open --apply`，检查进入下一阶段的条件。带上 `--apply` 参数后，状态机才会更新。full 完整流程将推进至 `phase: design`；hotfix 与 tweak 预设则直接进入 `phase: build`。
+你明确确认文档与范围后，Agent 在后台运行阶段守卫推进状态：默认 SDK 路径调用 `comet guard <change-name> open --apply --approval-hash <approvalHash>`（旧版 Compat 路径为 `comet guard <change-name> open --apply`）。带上 `--apply` 参数且审批摘要校验通过后，状态才会更新。full 完整流程将推进至 `phase: design`；hotfix 与 tweak 预设则直接进入 `phase: build`。
 
 ## 调用的核心 Skill
 
 | Skill 标识            | 承担职责               | 触发条件                   |
 | --------------------- | ---------------------- | -------------------------- |
 | `openspec-explore`    | 探索问题边界、确认需求 | 第一步，立即启动，不可跳过 |
-| `openspec-new-change` | 初始化变更骨架         | 第二步，规范创建，不可跳过 |
+| `openspec-new-change` | 初始化变更骨架         | 工作区就绪后规范创建，不可跳过 |
 
 ## 产物结构树
 
@@ -155,9 +155,9 @@ Comet 把三份文档的核心内容整理后呈现给你：
 <Tree>
   <Tree.Folder name="<classic-root>/changes/<name>/" defaultOpen>
     <Tree.File name=".openspec.yaml" />
-    <Tree.File name=".comet.yaml" />
+    <Tree.File name="comet-state.yaml（历史 change 为 .comet.yaml）" />
     <Tree.File name="proposal.md" />
-    <Tree.File name="design.md" />
+    <Tree.File name="design.md（按 schema 依赖闭包按需生成）" />
     <Tree.File name="tasks.md" />
     <Tree.Folder name="specs/<capability>/">
       <Tree.File name="spec.md" />
@@ -172,8 +172,8 @@ open 阶段的所有操作都按幂等方式执行。若流程中途中断，重
 ## 常见疑问解答
 
 <AccordionGroup>
-  <Accordion title=".comet.yaml 文件缺失怎么办？">
-    切勿直接通过原始外部命令绕过。这会导致变更脱离状态机管理。只需在对话中重新调用 `/comet`，系统会自动接管该目录并补齐状态。
+  <Accordion title="状态文件（comet-state.yaml / .comet.yaml）缺失怎么办？">
+    切勿直接通过原始外部命令绕过。这会导致变更脱离状态管理，恢复探测也会跳过这类未管理目录。如需纳入管理，请在对话中调用 `/comet` 并明确指定该 change 名称，按引导确认 workflow 后即可初始化状态文件并纳入管理。
   </Accordion>
 
   <Accordion title="变更标识（change name）有什么命名规则？">

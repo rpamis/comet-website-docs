@@ -3,34 +3,98 @@ title: 'comet archive'
 description: 'Complete OpenSpec archive, validate main specs, annotate linked artifacts, and close the Classic lifecycle.'
 ---
 
-`comet archive` is the stable entry point for the archive phase. In day-to-day work, the Agent runs it after you confirm the delivery option; `--dry-run` previews the operation without modifying files and can also be run directly in a terminal.
+`comet archive` is the stable execution entry point for the Classic archive phase. It merges delta specs from a verified, user-approved change into the main specs and moves the change directory into the OpenSpec archive directory. In day-to-day work, the Agent runs it after you confirm the delivery option; `--dry-run` previews the operation without modifying files and can also be run directly in a terminal.
 
 <Note>
   The commands on this page are called by the Agent behind the scenes. You do not run them yourself. In day-to-day work you just enter <code>/comet</code> in the conversation, answer the Agent's questions, or say "continue". This page is for troubleshooting in a terminal, writing scripts, or integrating another Agent platform.
 </Note>
 
+In the sections below, `<classic-root>` refers to the active Classic OpenSpec root directory: `docs/openspec/` for new projects, or `openspec/` for projects keeping the legacy layout. The active location is determined by `classic.artifact_layout`; see [Project structure](/en/guides/project-structure).
+
+## Basic usage
+
+After you confirm archiving and the delivery option, the Agent runs:
+
 ```bash
+# Execute archive
 comet archive <change-name>
+
+# Read-only preview without modifying files
 comet archive <change-name> --dry-run
+
+# SDK mode: reconcile and recover an interrupted archive after confirming the original process stopped
+comet archive <change-name> --recover
+
+# SDK mode: submit recovery confirmation when an interrupted spec sync lacks an original receipt and the user approved the diff
+comet archive <change-name> --recover --confirmed --proposal-hash <sha256>
 ```
 
-## What it does
+`--recover` applies only to SDK-managed Classic changes. It reconciles an archive that was interrupted after moving files or syncing specs and **does not re-run `openspec archive`**. If an interrupted spec sync left no original receipt, the command returns `recoveryApproval.changes` and `proposalHash` and pauses; after showing the complete spec changes to the user and obtaining explicit approval, continue with `--recover --confirmed --proposal-hash <sha256>` (if outputs change, the old hash becomes invalid; never self-confirm).
 
-1. Validates the change name and locates active or partially archived state.
-2. Requires `phase: archive` and `verify_result: pass` for both modes.
-3. Checks the dated archive destination.
-4. For `--dry-run`, reports the preview without requiring final confirmation or writing a pending action.
-5. For a real archive, requires `archive_confirmation: confirmed` and writes a recoverable pending checkpoint.
-6. Calls `openspec archive <change> --yes` to merge delta semantics and move the change.
-7. Validates that main specs contain no delta-only headings.
-8. Idempotently annotates the Design Doc and Plan, preserving a clean Markdown EOF.
-9. Marks the change archived, completes Run state, and clears pending state.
+## Default SDK archive and delivery flow
 
-Final user approval is recorded by the Agent via `comet state transition <name> archive-confirm`. Reopening archive clears the old confirmation. Do not edit `archive_confirmation` or `archived` directly.
+New Classic changes (default SDK mode) complete archiving and delivery in this order:
 
-The command does not commit or push. Before running it, the Archive Skill confirms an immediate push or push plus PR. After success, the Skill writes `branch_status: handled`, runs the archive guard, and creates and pushes one complete commit containing the change move, main-spec merge, artifact annotations, and final state. Archived `docs/superpowers/` pointers remain rooted at the project, so the Dashboard can still display Design Docs, Plans, and verification reports.
+1. **Archive and delivery proposal**: The Agent calls `comet state propose-archive <change-name> --summary "..."` to bind the current branch, verified changes, and delivery paths to include (repeat `--delivery-path <file>` if existing changes should be included).
+2. **User approval**: After you choose a delivery mode (local commit `local`, push `push`, or pull request `pr`), the Agent calls `comet state decide-archive <change-name> --proposal-hash <sha256> --choice <local|push|pr>` to record approval.
+3. **Archive pre-check and execution**: `comet archive <change-name> --dry-run` performs a read-only check of the approved delivery, current Verify evidence, and target archive directory. Running `comet archive <change-name>` (or `comet guard <change-name> archive --apply`) validates the change name, confirms `<classic-root>/changes/archive/YYYY-MM-DD-<name>` does not conflict, and invokes `openspec archive <change> --yes` to merge delta specs and move the change directory.
+4. **Main spec validation and annotation**: Scans `<classic-root>/specs/*/spec.md` to confirm no residual `## ADDED/MODIFIED/REMOVED/RENAMED Requirements` headings remain, and idempotently annotates the Design Doc and Plan frontmatter (preserving clean Markdown EOF to avoid `git diff --check` errors).
+5. **Separate Git delivery and final verification**: Once filesystem archiving succeeds, the Run emits a separate delivery action. The Agent creates the Git commit and pushes or opens a PR according to your approved choice, then calls `comet state complete-delivery <change-name> --commit <sha> [--pr-url <url>]` to verify the commit range from baseline to delivery HEAD, final content, and remote/PR state before closing the Run.
+
+## Does not auto-commit
+
+`comet archive` only moves files, merges specs, and annotates frontmatter; it **does not invoke `git`**. After it completes, the working tree contains:
+
+- Directory move from `<classic-root>/changes/<name>/` to `<classic-root>/changes/archive/YYYY-MM-DD-<name>/`
+- Delta spec merges in the main specs
+- Archive frontmatter annotations in the Design Doc and Plan
+
+If you run the archive command yourself in a terminal, commit the changes manually so the archive result does not remain uncommitted:
+
+```bash
+git add -A
+git commit -m "chore: archive <change-name>"
+```
+
+In normal workflows you do not commit by hand. The Archive Skill confirms your delivery option via `propose-archive` / `decide-archive` beforehand; after `comet archive` succeeds, it commits, pushes, or creates a PR as approved and verifies completion with `comet state complete-delivery`.
+
+## Archive directory layout
+
+```text
+<classic-root>/changes/archive/YYYY-MM-DD-<change-name>/
+```
+
+Dates use UTC for consistency across time zones.
+
+## Delta spec merge semantics
+
+`ADDED`, `MODIFIED`, `REMOVED`, and `RENAMED` in delta specs are native OpenSpec concepts. OpenSpec CLI performs the actual delta-to-main spec merge; Comet is responsible for:
+
+- Invoking `openspec archive --yes`
+- Verifying afterward that main specs contain no residual delta-only headings (preventing `## ADDED/MODIFIED/REMOVED/RENAMED Requirements` from leaking into stable specs)
+
+## Compatibility mode (Compat) notes
+
+Historical Compat changes and documentation archives in non-Git repositories use the legacy confirmation and wrap-up flow:
+
+- Final user approval is recorded by the Agent via `comet state transition <name> archive-confirm` into machine-owned `archive_confirmation: confirmed` state; reopening clears old approval.
+- `comet archive` writes a pending-action checkpoint, runs `openspec archive --yes`, verifies main specs are clean, sets `archived: true`, and transitions the Run to `completed`.
+- The Archive Skill then sets `branch_status: handled`, passes the archive guard, and verifies the final commit and remote state with `comet state delivery <name> --verify`.
+
+## Important boundaries
+
+- Do not mark a change as archived by hand; manual state edits easily cause mismatches between state and file locations.
+- In SDK mode, archive approval must go through `propose-archive` / `decide-archive`, and recovery from an interrupted archive must go through `comet archive <name> --recover`; never edit state files directly to forge approval.
+- Do not re-run `comet guard <name> archive` after a successful archive—the active directory no longer exists, so the guard will fail. Judge archive completeness by the exit code, archived directory state, and SDK `complete-delivery` verification result.
 
 <Note>
-  The packaged <code>comet-archive.mjs</code> launcher remains for compatibility. Prefer{' '}
-  <code>comet archive</code> in Agent instructions, scripts, and terminal troubleshooting.
+  Archived Design Docs, Plans, and verification reports continue to resolve from project-root{' '}
+  <code>docs/superpowers/</code>, so they remain viewable in the Dashboard. The packaged{' '}
+  <code>comet-archive.mjs</code> launcher remains for compatibility, but Agent instructions,
+  scripts, and terminal troubleshooting should prefer <code>comet archive</code>.
 </Note>
+
+## Next steps
+
+- [Workflow concepts](/en/concepts/workflow) — where archiving fits in the five-stage lifecycle
+- [State management](/en/concepts/state-management) — the `archived` field and archive state

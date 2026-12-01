@@ -21,6 +21,7 @@ default_workflow: classic
 workflows:
   - native
   - classic
+change_walkthrough: true
 ambient_resume: true
 
 classic:
@@ -29,17 +30,20 @@ classic:
   context_compression: off
   review_mode: standard
   auto_transition: true
+  document_evidence: neutral
+  check_timeout_ms: 300000
 ```
 
 ## Shared entry field
 
-| Configuration item | Allowable value                                    | Meaning                                                                                                                                                                             |
-| ------------------ | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `schema`           | `comet.project.v1`                                 | The current structured project configuration version is managed by Comet                                                                                                            |
-| `default_workflow` | `native` \| `classic`                              | By default, `/comet` enters which set of permanent skills                                                                                                                           |
-| `workflows`        | `native`, `classic` or both                        | The workflow that the project has enabled; The default workflow must be included                                                                                                    |
-| `ambient_resume`   | `true` \| `false`                                  | Whether to allow the Agent to automatically run the recovery probe for ordinary natural language continuation requests                                                              |
-| `hook.allow_paths` | Project-relative directory list (empty by default) | Directories the Agent may write during protected phases; matching uses path prefixes and cannot unlock protected artifact areas. See [Allowing Hook writes](#allowing-hook-writes). |
+| Configuration item   | Allowable value                                    | Meaning                                                                                                                                                                                                                                                |
+| -------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `schema`             | `comet.project.v1`                                 | The current structured project configuration version is managed by Comet                                                                                                                                                                               |
+| `default_workflow`   | `native` \| `classic`                              | By default, `/comet` enters which set of permanent skills                                                                                                                                                                                              |
+| `workflows`          | `native`, `classic` or both                        | The workflow that the project has enabled; The default workflow must be included                                                                                                                                                                       |
+| `change_walkthrough` | `true` \| `false`                                  | Whether to generate a standalone HTML change walkthrough (default `true`), applied to both Native and Classic; enabling it increases token usage for walkthrough generation                                                                            |
+| `ambient_resume`     | `true` \| `false`                                  | Whether to allow the Agent to run context-recovery probes automatically for natural-language continuation requests. When a new session matches an active change only semantically, it confirms with you first; explicit naming or same-session continuation enters directly |
+| `hook.allow_paths`   | Project-relative directory list (empty by default) | Directories the Agent may write during protected phases; matching uses path prefixes and cannot unlock protected artifact areas. See [Hook write release](#hook-write-release).                                                                        |
 
 <Note>
   Modifying <code>default_workflow</code> only changes the entry of <code>/comet</code> without
@@ -61,19 +65,22 @@ hook:
 
 ## Classic fields
 
-`artifact_layout` is the project-level directory selection. The remaining four items will be snapshots to `.comet.yaml` of the new Classic change when it is created:
+`artifact_layout`, `document_evidence`, and `check_timeout_ms` are project-level rules; the remaining settings are snapshotted into each new Classic change's `comet-state.yaml` (`.comet.yaml` for legacy changes):
 
-| Configuration item            | Allowable value                   | Default value                                                                                                                           | Meaning                                                                                                                                                                        |
-| ----------------------------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `classic.artifact_layout`     | `legacy` \| `docs`                | The default is `docs`; When upgrading, it was detected that the root directory `openspec/` already existed, so it was added to `legacy` | Select the OpenSpec root directory: `openspec/` or `docs/openspec/`                                                                                                            |
-| `classic.language`            | `en` \| `zh-CN`                   | The Skill language mapping selected by `comet init`; `--yes` defaults to `en`                                                           | The main language for workflow artifacts such as OpenSpec, Superpowers, verification reports, and archived instructions                                             |
-| `classic.context_compression` | `off` \| `beta`                   | `off`                                                                                                                                   | Control the context compression during the handover from design to build. See [Context Compression mechanism](/en/concepts/context-compression) for details.      |
-| `classic.review_mode`         | `off` \| `standard` \| `thorough` | `standard` (full workflow default)                                                                                                      | Control the intensity of code review. See [Code Review Mechanism](/en/concepts/review-mode) for details.                                                          |
-| `classic.auto_transition`     | `true` \| `false`                 | `true`                                                                                                                                  | Whether the next stage Skill is automatically called after the stage is advanced. See [Automatic Propulsion mechanism](/en/concepts/auto-transition) for details. |
+| Configuration item            | Allowable value                   | Default value                                                                                                                           | Meaning                                                                                                                                                                               |
+| ----------------------------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `classic.artifact_layout`     | `legacy` \| `docs`                | The default is `docs`; When upgrading, it was detected that the root directory `openspec/` already existed, so it was added to `legacy` | Select the OpenSpec root directory: `openspec/` or `docs/openspec/`                                                                                                                   |
+| `classic.language`            | `en` \| `zh-CN`                   | The Skill language mapping selected by `comet init`; `--yes` defaults to `en`                                                           | The main language for workflow artifacts such as OpenSpec, Superpowers, verification reports, and archived instructions                                                               |
+| `classic.context_compression` | `off` \| `beta`                   | `off`                                                                                                                                   | Retained for backward compatibility; handoff now reads formal documents on demand by default. See [Context Handoff and Source Reuse](/en/concepts/context-compression).               |
+| `classic.review_mode`         | `off` \| `standard` \| `thorough` | `standard` (full workflow default)                                                                                                      | Control the intensity of code review. See [Code Review Mechanism](/en/concepts/review-mode) for details.                                                                              |
+| `classic.auto_transition`     | `true` \| `false`                 | `true`                                                                                                                                  | Whether the next stage Skill is automatically called after the stage is advanced. See [Automatic Propulsion mechanism](/en/concepts/auto-transition) for details.                     |
+| `classic.document_evidence`   | `neutral` \| `strict`             | `neutral`                                                                                                                               | Controls how documentation edits affect recorded check evidence: `neutral` keeps build and verify evidence valid when only documentation files change; `strict` rebinds all workspace files |
+| `classic.check_timeout_ms`    | Positive integer (`1`–`3600000` ms) | `300000`                                                                                                                              | Default timeout for check commands in milliseconds; CLI `--timeout-ms` takes precedence                                                                                               |
 
 <Note>
-  Classic project defaults snapshot when creating the new change to <code>.com et. The yaml</code>;
-  Subsequent modifications will not retrospectively change the existing changes.
+  When a new change is created, Classic project defaults are snapshotted into its{' '}
+  <code>comet-state.yaml</code> (<code>.comet.yaml</code> for legacy changes); subsequent edits to
+  project configuration do not retroactively alter existing changes.
 </Note>
 
 <Warning>
@@ -90,14 +97,14 @@ The "Skill language" in `comet init` will determine whether to install the Chine
 | init selection              | Installed Skill | `classic.language` |
 | --------------------------- | --------------- | ------------------ |
 | `English` / `--language en` | English Skill   | `en`               |
-| `Chinese`/`--language zh`   | "Chinese Skill" | `zh-CN`            |
+| `Chinese` / `--language zh` | Chinese Skill   | `zh-CN`            |
 
-When creating a new Classic change later, Comet will snapshot the project-level `classic.language` to `<classic-root>/changes/<name>/.comet.yaml`. OpenSpec proposal, design, tasks, Superpowers Design/Plan, verification report and archive description are all based on this snapshot as the output language.
+When creating a new Classic change later, Comet will snapshot the project-level `classic.language` to `<classic-root>/changes/<name>/comet-state.yaml` (`.comet.yaml` for legacy changes). OpenSpec proposal, design, tasks, Superpowers Design/Plan, verification report and archive description are all based on this snapshot as the output language.
 
 <Warning>
   Project-level and change-level language values only accept <code>en</code> or <code>zh-CN</code>.{' '}
-  <code>zh</code> is only used for <code>comet init - language zh</code> CLI options, not{' '}
-  <code>.com et/config yaml</code> legal values.
+  <code>zh</code> is only used as a CLI shorthand for <code>comet init --language zh</code>, not as
+  a valid value in <code>.comet/config.yaml</code>.
 </Warning>
 
 ## Configuration priority
@@ -105,16 +112,16 @@ When creating a new Classic change later, Comet will snapshot the project-level 
 The following priorities only describe the Classic `language`, `context_compression`, `review_mode` and `auto_transition`:
 
 ```text
-change-level .comet.yaml field > environment variables > project-level .comet/config.yaml > global language default > built-in default
+change-level comet-state.yaml field (legacy .comet.yaml) > environment variables > project-level .comet/config.yaml > global language default > built-in default
 ```
 
-| Hierarchy                          | Description                                                                                               | How it is set                                                      |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Change-level `.comet.yaml`         | Highest priority. The change is created from a project configuration snapshot and then runs through `/comet` | Written by the `/comet` stage Skill                                 |
-| Environment variable               | Applies when the change-level field is empty; suits temporary overrides in CI/CD                           | `export COMET_AUTO_TRANSITION=true` / `export COMET_LANGUAGE=zh-CN` |
-| Project-level `.comet/config.yaml` | Used when the change-level field is empty and no environment variable is set                              | Written by hand or generated by init                                |
-| Global `~/.comet/config.yaml`      | Provides a cross-project default for `language` only; project configuration takes precedence              | Generated by global init and update                                 |
-| Built-in default                   | Used when nothing else is set                                                                             | See the table above                                                 |
+| Hierarchy                                            | Description                                                                                                  | How it is set                                                       |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| Change-level `comet-state.yaml` (legacy `.comet.yaml`) | Highest priority. The change is created from a project configuration snapshot and then runs through `/comet` | Written by the `/comet` stage Skill                                 |
+| Environment variable                                 | Applies when the change-level field is empty; suits temporary overrides in CI/CD                             | `export COMET_AUTO_TRANSITION=true` / `export COMET_LANGUAGE=zh-CN` |
+| Project-level `.comet/config.yaml`                   | Used when the change-level field is empty and no environment variable is set                                 | Written by hand or generated by init                                |
+| Global `~/.comet/config.yaml`                        | Provides a cross-project default for `language` only; project configuration takes precedence                 | Generated by global init and update                                 |
+| Built-in default                                     | Used when nothing else is set                                                                                | See the table above                                                 |
 
 ## Detailed Explanation of auto_transition
 
@@ -169,7 +176,7 @@ workflows:
 ambient_resume: true
 classic:
   language: zh-CN
-  context_compression: beta
+  context_compression: off
   review_mode: thorough
   auto_transition: true
 ```
@@ -187,8 +194,8 @@ Affect the current session and do not modify the file.
 
 ## Next step
 
-- [State Management](/en/concepts/state-management) — `.comet.yaml` fields and state machine constraints
-- [Context Compression Mechanism](/en/concepts/context-compression) — Detailed explanation of off/beta modes for context_compression
+- [State Management](/en/concepts/state-management) — `comet-state.yaml` (legacy `.comet.yaml`) fields and state machine constraints
+- [Context Handoff and Source Reuse](/en/concepts/context-compression) — On-demand reading of formal documents and compatibility field notes
 - [Code Review Mechanism](/en/concepts/review-mode) — Detailed explanation of off/standard/thorough for review_mode
 - [Auto-Transition Mechanism](/en/concepts/auto-transition) — Detailed explanation of auto_transition behavior
 - [Project File Structure](/en/guides/project-structure) — Where configurations and artifacts live

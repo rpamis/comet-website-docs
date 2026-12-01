@@ -64,7 +64,9 @@ default_workflow: classic
 workflows:
   - classic
 ambient_resume: true
+change_walkthrough: true
 classic:
+  artifact_layout: docs # Automatically set to legacy if openspec/ already exists at repo root
   language: zh-CN
   context_compression: off
   review_mode: standard
@@ -72,7 +74,7 @@ classic:
 ```
 
 <Note>
-`.comet/config.yaml` is project-level configuration. Each change's `.comet.yaml` is created by `/comet-open`, not by init. When a change is created, `classic.language` is snapshotted into `.comet.yaml` and constrains the language of OpenSpec and Superpowers output.
+`.comet/config.yaml` is project-level configuration. Each change's state file (`comet-state.yaml` for new changes; `.comet.yaml` is supported for legacy changes) is created dynamically by `/comet-open`, not by init. When a change is created, `classic.language` is snapshotted into the state file and constrains the language of OpenSpec and Superpowers output.
 </Note>
 
 ## Four kinds of existing project
@@ -108,58 +110,56 @@ You already have `openspec/` and an active change. `comet init --workflow classi
 You already have skills such as `brainstorming` and `writing-plans`, possibly installed through a plugin. The initializer detects them and asks you to choose. Skip them to keep your customized versions.
 
 <Tip>
-If you use an older Superpowers release (below 6.0.0), Superpowers' own documentation reports that 6.0.0 and later run roughly twice as fast and use about 50% fewer tokens. When upgrading, you can choose to overwrite the Superpowers components.
+If your team uses an older version of Superpowers without local customizations, you can confirm there are no conflicts and choose to overwrite it with the latest compatible version.
 </Tip>
 
 ### Case 4: Both OpenSpec and Superpowers are in use
 
 Both sets of components exist. The initializer asks in batches; choose "Skip all" to install only Comet Skills, rules, hooks, and working directories.
 
-## Existing OpenSpec changes without .comet.yaml
+## Existing OpenSpec changes without a state file
 
 This is the most common problem when adding an existing project.
 
 ### The problem
 
-OpenSpec changes you created with `/opsx:new` **have no `.comet.yaml`**:
+OpenSpec changes created through external commands such as `/opsx:new` **lack a Comet state file (`comet-state.yaml` / `.comet.yaml`)**. As a result:
 
-- `comet status` **silently skips** them: no error, and no entry in the output.
-- `comet doctor` does not detect them either.
-- They appear only after you enter `/comet` on the Agent platform and Classic routes: `/comet-classic` discovers them through `openspec list --json`.
+- `comet status` lists them under the unmanaged OpenSpec changes group (`unmanagedOpenSpec` in JSON output);
+- Natural-language recovery probing (`comet resume-probe`) skips these unmanaged directories to avoid triggering workflows by mistake.
 
 ### Take over an existing OpenSpec change
 
-Comet has no `comet adopt` or `comet import` command. Taking over an existing OpenSpec change relies on the idempotence of `/comet-open`:
+Comet does not require a separate import command. To bring an existing OpenSpec change under Comet management:
 
-1. Enter `/comet` on the Agent platform.
-2. `/comet-classic` runs `openspec list --json`, finds an active change, and sees that `.comet.yaml` is missing.
-3. It routes to `/comet-open`.
-4. `/comet-open` finds the existing OpenSpec documents, skips completed steps, and creates `.comet.yaml`.
+1. Explicitly enter `/comet` in your Agent platform and specify the change name;
+2. Comet detects that the OpenSpec directory is not yet managed and guides you to confirm the workflow type;
+3. After confirmation, it enters `/comet-open` to initialize `comet-state.yaml` and an SDK Run;
+4. Existing compliant spec documents are preserved and reused; missing items are filled in and the workflow continues after your approval.
 
 ```mermaid
 flowchart TD
-  A["You enter /comet"] --> B["Configuration enters Classic"]
-  B --> C["/comet-classic runs openspec list --json"]
-  C --> D{"Is .comet.yaml present?"}
-  D -->|yes| E["Route to the current stage"]
-  D -->|no| F["Route to /comet-open"]
-  F --> G{"Do the documents already exist?"}
-  G -->|yes| H["Skip completed steps"]
-  G -->|no| I["Create documents"]
-  H --> J["Create .comet.yaml"]
-  I --> J
-  J --> K["The change joins the Comet state machine"]
+  A["You explicitly invoke /comet and specify the change"] --> B["Classic mode is selected"]
+  B --> C["Existing OpenSpec change directory detected"]
+  C --> D{"Does a state file (comet-state.yaml / .comet.yaml) exist?"}
+  D -->|yes| E["Recognize normally and route to current stage"]
+  D -->|no| F["Confirm workflow, then enter /comet-open"]
+  F --> G{"Are existing spec documents complete?"}
+  G -->|yes| H["Reuse existing docs; initialize comet-state.yaml and SDK Run"]
+  G -->|no| I["Fill in missing specs; initialize state file and SDK Run"]
+  H --> K["Managed by Comet after user approval"]
+  I --> K
 ```
 
 <Warning>
-This path works cleanly only while the change is still in open, or has just been created and not advanced. Once a change has reached build or verify without a `.comet.yaml`, Comet cannot reliably reconstruct its state; start a new change instead.
+This path works cleanly only while the change is still in open, or has just been created and not advanced. Once a change has reached build or verify without a state file (`comet-state.yaml` / `.comet.yaml`), Comet cannot reliably reconstruct its state; start a new change instead.
 </Warning>
 
 ### What to do
 
-- If the existing OpenSpec change has not advanced yet, enter `/comet` and let Classic take it over.
+- If the existing OpenSpec change has not advanced yet, explicitly enter `/comet` with the change name and let Classic take it over.
 - If it has reached build or verify, finish the current work and then start a new change with `/comet`. Forcing a takeover would corrupt the current state.
-- After the change is picked up, confirm that `comet status` lists it, which means `.comet.yaml` now exists.
+- After the change is picked up, confirm that `comet status` lists it as managed, which means `comet-state.yaml` now exists.
 
 ## Upgrade an existing Comet install
 
@@ -191,8 +191,8 @@ No. Comet merges hook configuration without destroying it: your hooks stay, and 
 No, Comet depends on both. If they are already installed, choose overwrite or skip in the prompt, or let detection skip them automatically.
 </Accordion>
 
-<Accordion title="comet status does not show my change after connecting">
-The change was probably created with `/opsx:new` and has no `.comet.yaml`. Enter `/comet`, and let Classic route to it and add the state file. See "Existing OpenSpec changes without .comet.yaml" above.
+<Accordion title="Why does my change appear in the unmanaged group after connecting?">
+This means the OpenSpec directory was created externally and has no Comet state file yet. Explicitly enter `/comet` in conversation and specify the change name; after you confirm the workflow, Comet initializes `comet-state.yaml` and an SDK Run, and `comet status` will track its phase and progress normally. See "Existing OpenSpec changes without a state file" above.
 </Accordion>
 
 ## Next step

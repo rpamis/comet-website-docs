@@ -14,32 +14,60 @@ description: 'Start, inspect, execute, and recover SDK application Runs through 
 The Agent platform passes the application package path on the first call:
 
 ```bash
-comet runtime dispatch --application-file ./local-report/application.json --project-root . --request start.json --json
+comet runtime dispatch --application-file ./local-report/application.json --project-root . --request /tmp/start.json --json
 ```
 
-On subsequent calls, the Agent platform reuses the registered application identity and original Run ID:
+On subsequent calls, the Agent platform reuses the registered or built-in application identity and original Run ID:
 
 ```bash
-comet runtime dispatch --application local-report --project-root . --request request.json --json
+comet runtime dispatch --application local-report --project-root . --request /tmp/request.json --json
 ```
 
-Do not hand a Run to a different application identity or create another Run to repeat an external operation.
+You can also run a standalone portable workflow JSON definition:
+
+```bash
+comet runtime dispatch --workflow ./workflow.json --root-dir .comet/runs --request /tmp/request.json --json
+```
+
+Common CLI options:
+
+| Option | Description |
+| --- | --- |
+| `--request <file>` | Required. Path to the JSON request file containing `operation` and operation-specific fields. |
+| `--application <id>` | Built-in application ID or SDK application ID selected in the current project (the four built-in applications are `native`, `classic-full`, `classic-hotfix`, and `classic-tweak`). |
+| `--application-file <file>` | Path to the `application.json` entry file of a complete SDK application package. |
+| `--workflow <file>` | Path to a standalone portable workflow JSON definition; repeatable to register multiple workflows (requires `--root-dir`). |
+| `--root-dir <dir>` | Persistent Runtime state directory for `--workflow` mode (built-in applications always use built-in storage). |
+| `--project-root <dir>` | Project context directory for this request (defaults to `.`). |
+| `--path <path>` | Known project-relative target path passed during Native or built-in Classic `claim` requests to load relevant context. |
+| `--json` | Output structured JSON (default behavior). |
+| `--details` | Return the full persisted Run and history records (`inspect` returns full records by default). |
+
+Store request JSON files outside the project workspace (for example, in the OS temporary directory) rather than inside the repository so they are not treated as unregistered candidate input files. Do not hand a Run to a different application identity or create another Run to repeat an external operation.
 
 ## Common requests
 
-| operation         | Purpose                                                      |
-| ----------------- | ------------------------------------------------------------ |
-| `start`           | Pin the workflow version and input, then start a Run         |
-| `inspect`         | Read saved state, Actions, and Waits                         |
-| `next`            | Prepare the next step from dependencies and current state    |
-| `execute`         | Execute the current pending Action through a configured port |
-| `claim`           | Claim the current Action for host execution                  |
-| `record-outcome`  | Report the original Action's actual result                   |
-| `resolve-wait`    | Submit the current approval decision                         |
-| `record-evidence` | Submit the declared actual evidence                          |
-| `retry`           | Retry along an allowed failure recovery path                 |
+| operation | Purpose |
+| --- | --- |
+| `start` | Pin the workflow version and input, then start a new Run. |
+| `inspect` | Read the full saved state, pending Actions, and Waits. |
+| `query` | Read-only query (without loading application execution modules) supporting `view`: `current`, `summary`, `history`, `action`, `artifact`. |
+| `next` | Compute the next pending Action from step dependencies. |
+| `execute` | Execute the current pending Action through a configured executor. |
+| `dispatch-command` | Dispatch a custom command declared by the application. |
+| `claim` | Claim the current Action for execution by the specified Agent platform. |
+| `record-outcome` | Report the external Action's execution result and status (supports an `outcome` object or receipt-based reporting with `receipt` and `result`). |
+| `record-evidence` | Submit test or execution evidence declared by the step. |
+| `invalidate-evidence` | Revoke a stale evidence wait item still in `pending` state and follow the recovery path. |
+| `resolve-wait` | Submit the user decision for the current Wait item. |
+| `revise-wait` | Revise the proposal content of the current Wait item. |
+| `mark-unknown` | Mark an Action with unknown execution state as unknown pending reconciliation. |
+| `retry` | Retry a failed or unknown Action along an allowed recovery path after reconciliation. |
+| `cancel` | Stop further scheduling while preserving the existing workspace state. |
+| `acknowledge-stopped` | Report stop confirmation and evidence after the claiming Agent platform halts execution and child tasks. |
+| `inspect-storage-index` / `audit-storage-index` / `rebuild-storage-index` | Pinned applications only: inspect, audit, or rebuild the storage index with `expectedEpoch`. |
 
-A start request includes `runId`, workflow `id/version`, and business `input`. Action and Wait requests must use the latest IDs returned by `inspect`; do not guess them or reuse an outdated proposal.
+A `start` request must include `workflow` (`id` and `version`) and `input` (may be `null`); `runId` is optional (auto-generated when omitted). Action and Wait requests must use the latest `revision` and IDs returned by `inspect`; do not guess them or reuse an outdated proposal.
 
 ## Execution and waiting
 

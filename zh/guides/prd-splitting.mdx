@@ -29,7 +29,7 @@ PRD 拆分预检查在 `/comet-open` 完成需求澄清之后、正式创建文�
 | 包含多个可独立设计、构建、验证或归档的 capability | 各模块完全可以独立流转推进 |
 | 包含多个模块或用户链路，且部分链路可先交付 | 例如后端 API 与前端页面可以分期上线 |
 | 存在清晰的阶段里程碑 | 例如 MVP → 体验增强 → 性能优化 |
-| 预计产生多个 delta spec 或超过 3 个大型任务 | 说明需求范围已经超出单个 change 能容纳的量 |
+| 包含多个可独立交付的子目标并预计产生多组 delta spec | 说明需求适合按独立交付目标拆分，而非单纯按任务条数切分 |
 | 局部失败或延期不应影响其余部分交付 | 团队需要按业务优先级分批交付 |
 
 ## 拆分流程
@@ -80,7 +80,7 @@ flowchart TD
 
 确认拆分后，每个拆分出来的子项都会分别通过 `/comet-open` 创建独立变更。请勿使用 `/opsx:new`，原因如下：
 
-- `/comet-open` 会同时创建 OpenSpec 产物**和** `.comet.yaml`，让每个 change 都由 Comet 状态机管理。
+- `/comet-open` 会同时创建 OpenSpec 产物、状态文件（`comet-state.yaml`，历史兼容 `.comet.yaml`）以及独立的 SDK Run，让每个 change 都由 Comet 状态机管理。
 - `/opsx:new` 只生成 OpenSpec 文档，创建的 change 脱离了状态机监管，无法通过 `/comet` 自动恢复与守护。
 
 在批量拆分模式下：
@@ -109,12 +109,11 @@ flowchart LR
 
 ## 中断恢复
 
-批量拆分无需引入专用的复杂状态文件，直接借助现有的 active changes 即可实现断点恢复：
+确认拆分方案后，Comet 会把批量拆分清单持久化到 `.comet/batches/<batch-id>.json`，用于中断后的断点恢复：
 
-- 拆分流程若被意外打断，重新执行时会先扫描已创建的 active changes。
-- 只要已存在包含合法 `.comet.yaml` 的拆分项，**不会重复创建**。
-- 未创建的拆分项会依据你此前确认的清单，通过 `/comet-open` 继续补充创建。
-- 若会话丢失导致已确认清单无法恢复，Comet 会重新向你确认候选清单后再继续。
+- 拆分流程若被打断，恢复时会先读取 `.comet/batches/<batch-id>.json`，并结合 `comet state check <name> design --json` 核对每一项的实际创建状态。
+- 已经初始化完成的拆分项**不会重复创建**，剩余未创建的项会按清单继续通过 `/comet-open` 补齐。
+- 若 `.comet/batches/<batch-id>.json` 缺失或损坏，Comet 会停止批量恢复，不会凭零散目录猜测进度，而是请你重新确认并重建拆分清单后再继续。
 
 ## 真实场景示例
 

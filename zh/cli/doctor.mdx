@@ -21,9 +21,13 @@ comet doctor --json
 | --- | --- |
 | `--json` | 输出结构化的 JSON 诊断结果 |
 | `--scope <scope>` | 诊断范围：`auto`（自动判断）、`project`（当前项目）或 `global`（全局环境），默认 `auto` |
-| `--repair` | 修复 Hook、Rule 及当前 change 绑定关系中的问题 |
+| `--repair` | 修复 Hook、Rule 及当前 change 绑定关系中的问题；`--scope global` 下可备份并重建损坏的项目索引 |
 | `--strategy <strategy>` | Classic 根目录迁移中断后的处理方式：`continue`（继续）或 `rollback`（回滚）；需要与 `--repair` 一起用 |
 | `--yes` | 免交互确认并执行需要人工同意的修复动作（例如重建 CodeGraph 索引）；需要与 `--repair` 一起使用 |
+| `--lock-file <file>` | 只读检查指定的共享存储 Runtime 锁文件，不加载项目集成逻辑 |
+| `--lock-token <token>` | 配合 `--lock-file`、`--repair` 和 `--confirmed`，只清理本次检查命中的指定锁记录 |
+| `--confirmed` | 配合 `--lock-file` 和 `--repair`，确认原持锁操作及其全部子进程均已停止 |
+| `--import-legacy-runtime` | 导入当前项目旧版 Runtime 目录中的业务记录，并保留源文件 |
 
 ## 终端输出的诊断报告
 
@@ -60,17 +64,24 @@ Comet Doctor (scope: project)
 
 | 检查项 | 检查内容 |
 | --- | --- |
+| `Project registry` | 本机全局项目登记索引文件是否存在且格式有效 |
+| `project config` | `.comet/config.yaml` 格式是否合法，以及是否存在未完成的配置写入事务 |
+| `Worktree runtime` | 在副 Git worktree 中检查项目级安装或全局回退 Runtime 是否完整可用 |
 | `Environment` | Node.js 版本、操作系统平台、当前项目路径和全局主目录 |
 | `Comet CLI` / `openspec CLI` | 命令行工具是否已安装，版本是多少 |
 | `Superpowers` | 外部 Superpowers 依赖在当前环境是否可用 |
 | `Classic artifact layout` / `Classic OpenSpec root` | Classic 配置的产物根目录是否存在、是否可读写 |
 | `working directories` | `changes`、归档目录和 `specs` 等子目录是否齐全 |
 | `Comet skills` / `scripts present` | 当前范围内的 Skill 和 Runtime 脚本是否齐全 |
+| `rules: <Platform> (<scope>)` | 已安装平台的托管工作流 Rule 文件是否完整，以及是否存在残留的旧版 Rule |
+| `hook runtime: <Platform> (<scope>)` | 平台托管的 Router Guard 运行时脚本是否为当前版本 |
+| `hooks: <Platform> (<scope>)` | 平台 Hook 注册是否唯一有效、是否缺失、重复或与旧版 Hook 冲突 |
+| `hook trust: <Platform> (<scope>)` | ZCode 工作区 Hook 的信任提醒（需在 ZCode 设置中手动确认信任） |
 | `CodeGraph CLI` | CodeGraph 命令行工具是否已安装 |
-| `CodeGraph project index` | 判定当前工程图谱索引是处于最新、残缺、过期滞后还是尚未初始化状态 |
-| `CodeGraph MCP registration` | 核查已检测到的 Agent 客户端中是否合规注册了有效的 CodeGraph MCP 协议服务 |
+| `CodeGraph project index` | 检查当前项目的代码索引是否最新、残缺、滞后或尚未初始化 |
+| `CodeGraph MCP registration` | 检查已检测到的 Agent 平台是否正确注册了 CodeGraph MCP 服务 |
 | `CodeGraph effective for <Agent>` | 某个 Agent 是否同时具备 CLI、最新索引和正确的 MCP 注册 |
-| `current selection` | 当前有没有明确选中的 Comet change |
+| `current selection` | 当前有没有明确选中的 Comet change 或应用 Run，及其运行状态是否健康 |
 
 ## 选择诊断范围
 
@@ -100,11 +111,28 @@ comet doctor --json
   "status": "failed",
   "healthy": false,
   "repaired": [],
+  "runtime": {
+    "isSecondaryWorktree": false,
+    "currentWorktreeRoot": "/path/to/your-project",
+    "primaryWorktreeRoot": "/path/to/your-project",
+    "currentProjectInstall": "ready",
+    "primaryProjectInstall": "ready",
+    "globalFallbackReady": true,
+    "effectiveScope": "project",
+    "remediation": null
+  },
+  "codegraph": {
+    "cliStatus": "installed",
+    "indexStatus": "current",
+    "mcpStatus": "registered",
+    "agents": [],
+    "effectiveForAgent": {}
+  },
   "results": [
     {
       "check": "Comet CLI",
       "status": "pass",
-      "message": "installed (0.4.0-beta.19)"
+      "message": "installed (0.5.8)"
     },
     {
       "check": "Classic OpenSpec root",
@@ -117,7 +145,7 @@ comet doctor --json
 
 `healthy: false` 表示至少有一项 `fail`；具体修复建议在 `results[].message` 里。只有 `status` 为 `passed` 且 `healthy` 为 `true`，才表示全部检查通过。
 
-`codegraph` 对象包含 `cliStatus`、`indexStatus`、`mcpStatus`、`agents` 和 `effectiveForAgent`。只有 CLI 可用、索引最新、平台的 MCP 配置正确指向 CodeGraph 服务，目标 Agent 才会真正生效。
+`runtime` 对象汇总当前 worktree 与主 worktree 的安装可用性以及实际生效范围（`effectiveScope`）；`codegraph` 对象包含 `cliStatus`、`indexStatus`、`mcpStatus`、`agents` 和 `effectiveForAgent`。只有 CLI 可用、索引最新、平台的 MCP 配置正确指向 CodeGraph 服务，目标 Agent 才会真正生效。
 
 ## 什么时候用 `--repair`
 
@@ -131,13 +159,19 @@ comet doctor --repair
 
 ## 排查共享存储中的残留锁文件
 
-如果怀疑共享存储目录里还留着进程退出后未清理的锁文件，可以对指定文件做只读检查：
+如果怀疑共享存储目录里还留着进程退出后未清理的锁文件，可以先对指定文件做只读检查：
 
 ```bash
 comet doctor --lock-file <锁文件路径> --json
 ```
 
-这个检查不加载项目集成逻辑，也不会终止正在运行的进程。只有输出里给出可执行的操作时，才按提示处理。Native 和 Classic 工作流已经不再使用跨进程协调锁，不要把这个排查当成日常恢复的前置步骤。
+这个检查不加载项目集成逻辑，也不会终止正在运行的进程。确认原持锁操作及其全部子进程均已停止，并核对输出中的 `lock.token` 后，再执行清理命令：
+
+```bash
+comet doctor --lock-file <锁文件路径> --repair --confirmed --lock-token <token> --json
+```
+
+该清理操作只移除匹配 `token` 的残留锁记录，保留已有结果，不会重放原操作。Native 和 Classic 工作流已经不再使用跨进程协调锁，不要把这个排查当成日常恢复的前置步骤。
 
 ## 排查流程
 

@@ -13,34 +13,33 @@ description: '完成 OpenSpec archive、主 spec 校验、frontmatter 标注和�
 
 ## 基本形式
 
-你确认归档后，Agent 执行：
+你确认归档与交付方式后，Agent 执行：
 
 ```bash
+# 执行归档
 comet archive <change-name>
-```
 
-`--dry-run` 只输出预览，不执行 OpenSpec archive：
-
-```bash
+# 只读预览，不改动文件
 comet archive <change-name> --dry-run
+
+# SDK 模式：在原执行进程确认停止后，核对并恢复中断的归档动作
+comet archive <change-name> --recover
+
+# SDK 模式：中断的 Spec 同步缺少原始回执、且用户已确认变化后提交恢复确认
+comet archive <change-name> --recover --confirmed --proposal-hash <sha256>
 ```
 
-## 它会做什么
+`--recover` 仅适用于 SDK 管理的 Classic change。它用于核对已发生移动或同步但意外中断的归档，**不会重新执行 `openspec archive`**。如果中断的 Spec 同步没有留下原始结果回执，命令会返回 `recoveryApproval.changes` 与 `proposalHash` 并暂停；向用户展示完整规格变化并获明确确认后，再携带 `--recover --confirmed --proposal-hash <sha256>` 继续恢复（输出若有变动旧哈希会失效，切勿自行确认）。
 
-按顺序执行：
+## 默认 SDK 模式的归档与交付链路
 
-1. **校验 change 名**（kebab-case）。
-2. **定位 change 目录**，如果已被之前的归档移走，扫描 archive 目录恢复。
-3. **校验共同入口状态**：`phase` 必须是 `archive`，`verify_result` 必须是 `pass`。
-4. **检查归档目标可用**：`<classic-root>/changes/archive/YYYY-MM-DD-<name>` 不能已存在。
-5. **处理执行模式**：`--dry-run` 到此只报告预览，不要求最终确认、不写 pending action；真实归档要求 `archive_confirmation: confirmed`。
-6. **写 pending action checkpoint**，支持真实归档中断后恢复。
-7. **调用 OpenSpec archive**：`openspec archive <change> --yes`，执行 delta→主 spec 合并（按 `ADDED`/`MODIFIED`/`REMOVED`/`RENAMED` 语义）并移动 change 目录。
-8. **解析归档目录**：重新定位 OpenSpec 实际放的位置（日期前缀可能变化）。
-9. **校验主 spec 干净**：扫描 `<classic-root>/specs/*/spec.md`，残留 delta-only 标题就 FATAL。
-10. **标注并完成状态**：幂等标注 design doc/plan，设置 `archived: true`，Run 转为 `completed`，清除 pending action。
+新建 Classic change（默认 SDK 模式）按以下顺序完成归档和交付：
 
-给 Design Doc 和 Plan 添加归档注释的操作可以安全重复执行，不会重复追加字段，并会保留正常的 Markdown 文件结尾，避免产生 `git diff --check` 格式错误。
+1. **归档与交付提案**：Agent 先调用 `comet state propose-archive <change-name> --summary "..."` 绑定当前分支、已验证改动和需要纳入的交付路径（若有已有改动需纳入，可重复传入 `--delivery-path <file>`）。
+2. **用户审批**：你确认交付方式（本地提交 `local`、推送 `push` 或创建 PR `pr`）后，Agent 调用 `comet state decide-archive <change-name> --proposal-hash <sha256> --choice <local|push|pr>` 记录批准。
+3. **归档预检与执行**：`comet archive <change-name> --dry-run` 只读校验已批准交付、当前 Verify 证据与归档目标目录；正式执行 `comet archive <change-name>`（或 `comet guard <change-name> archive --apply`）会校验 change 名、确认目标目录 `<classic-root>/changes/archive/YYYY-MM-DD-<name>` 未冲突，随后调用 `openspec archive <change> --yes` 合并 delta spec 并移动 change 目录。
+4. **主 spec 校验与标注**：扫描 `<classic-root>/specs/*/spec.md`，确认没有残留 `## ADDED/MODIFIED/REMOVED/RENAMED Requirements` 标题，并对 Design Doc 与 Plan 的 frontmatter 做幂等归档标注（保留正常 Markdown 结尾，避免 `git diff --check` 报错）。
+5. **独立 Git 交付与收尾校验**：文件系统归档完成后，Run 会生成独立的交付动作。Agent 按已批准的方式创建 Git 提交并执行推送或建 PR，再调用 `comet state complete-delivery <change-name> --commit <sha> [--pr-url <url>]` 核对从基线到交付 HEAD 的提交范围、最终内容和远端/PR 状态，随后结束 Run。
 
 ## 不自动提交
 
@@ -57,7 +56,7 @@ git add -A
 git commit -m "chore: archive <change-name>"
 ```
 
-日常流程里不需要你手动提交。Archive Skill 会在执行前和你确认是立即推送，还是推送并创建 PR；归档后它先写入 `branch_status: handled`、通过 archive guard，再创建并推送一个完整提交。
+日常流程里不需要你手动提交。Archive Skill 会在执行前通过 `propose-archive` / `decide-archive` 与你确认交付方式；执行完 `comet archive` 后，再按已批准的方式创建提交、推送或建 PR，并通过 `comet state complete-delivery` 核对收尾。
 
 ## 归档目录结构
 
@@ -74,11 +73,19 @@ delta spec 的 `ADDED`/`MODIFIED`/`REMOVED`/`RENAMED` 是 OpenSpec 原生概念�
 - 调用 `openspec archive --yes`
 - 事后检查主 spec 里没有残留 delta-only 标题（防止 `## ADDED/MODIFIED/REMOVED/RENAMED Requirements` 泄漏到稳定 spec）
 
+## 兼容模式（Compat）说明
+
+历史 Compat change 或非 Git 仓库的文档归档使用旧版归档确认与收尾链路：
+
+- 你的归档确认由 Agent 通过 `comet state transition <name> archive-confirm` 写入由 Comet 自动维护（machine-owned）的 `archive_confirmation: confirmed` 状态；重新打开会清除旧确认。
+- `comet archive` 写入 pending action 检查点、执行 `openspec archive --yes` 并校验主 spec 干净后，将 `archived` 设为 `true` 并将 Run 转为 `completed`。
+- 随后 Archive Skill 标记 `branch_status: handled`，通过 archive guard 并结合 `comet state delivery <name> --verify` 核对最终提交与远端状态。
+
 ## 重要边界
 
-- 不要手工把 change 标记为 archived。手工 transition 容易造成状态和文件位置不一致。
-- 你的确认由 Agent 通过 `comet state transition <name> archive-confirm` 写入由 Comet 自动维护（machine-owned）的确认状态；重新打开会清除旧确认。不要直接编辑字段伪造批准。
-- 归档成功后不要再跑 `comet guard <name> archive`——活跃目录已不存在，guard 会报错。归档完整性由退出码和归档目录状态判断。
+- 不要手工把 change 标记为 archived。手工修改状态容易造成状态和文件位置不一致。
+- SDK 模式下归档审批必须走 `propose-archive` / `decide-archive`，归档中断恢复必须走 `comet archive <name> --recover`；不要直接编辑状态文件伪造批准。
+- 归档成功后不要再跑 `comet guard <name> archive`——活跃目录已不存在，guard 会报错。归档完整性由退出码、归档目录状态及 SDK `complete-delivery` 校验结果判断。
 
 <Note>
   已归档的 Design Doc、Plan 和验证报告仍从项目根的 <code>docs/superpowers/</code>{' '}

@@ -45,7 +45,7 @@ docs/
 │   ├── changes/
 │   │   ├── <name>/
 │   │   │   ├── .openspec.yaml
-│   │   │   ├── .comet.yaml
+│   │   │   ├── comet-state.yaml          # Comet workflow state (legacy .comet.yaml supported; cannot coexist)
 │   │   │   ├── proposal.md
 │   │   │   ├── design.md
 │   │   │   ├── tasks.md
@@ -63,25 +63,21 @@ Upgrading does not move an existing Classic project's root-level `openspec/`. To
 
 ### Runtime artifacts inside a change
 
+For new SDK Classic changes, underlying runtime state (Run records and execution state) lives in the user-level workspace Runtime directory (isolated per workspace under `~/.comet`). The project-local `<change>/.comet/` subdirectory mainly holds cross-stage handoff and subagent coordination artifacts (maintained automatically by Comet; do not edit them manually):
+
 ```text
 docs/openspec/changes/<name>/.comet/
-├── run-state.json          # Engine Run state (machine-owned)
-├── state-events.jsonl      # Classic state-transition audit log (append-only)
-├── pending-action.json     # Current pending action
-├── trajectory.jsonl        # Append-only trajectory audit
-├── context.md              # Current Agent context
-├── artifacts.json          # Artifact mapping
-├── checkpoint.json          # Consistency checkpoint
-├── handoff/                # Handoff package generated during Design
-│   ├── design-context.json     # Default mode machine index
+├── handoff/                    # Handoff package generated during Design
+│   ├── design-context.json     # Default mode index
 │   ├── design-context.md       # Default mode readable summary
-│   ├── spec-context.json       # Beta compression mode
+│   ├── spec-context.json       # Compression mode index (retained for compatibility)
 │   ├── spec-context.md
 │   └── brainstorm-summary.md   # Brainstorming recovery checkpoint
-└── subagent-progress.md     # Subagent dispatch checkpoint
+├── coordination.json           # Subagent coordination state (subagent mode only)
+└── subagent-progress.md        # Subagent dispatch checkpoint (generated from coordination.json)
 ```
 
-Most files in this directory are maintained automatically by Comet (machine-owned). Do not edit them manually unless a recovery guide specifically tells you to.
+Legacy compatibility-mode (Compat) changes also keep `run-state.json`, `state-events.jsonl`, `pending-action.json`, `trajectory.jsonl`, `context.md`, `artifacts.json`, and `checkpoint.json` in this directory.
 
 <Tip>
   <code>brainstorm-summary.md</code> and <code>subagent-progress.md</code> are <strong>recovery
@@ -111,18 +107,19 @@ Only directories for features you use will exist. A project that has never used 
 <Warning>
   A repository-root <code>.comet.yaml</code> or <code>comet.yaml</code> is not a Comet config file
   and is not read as workflow state. Project defaults live in <code>.comet/config.yaml</code>. New
-  projects store Classic change state in <code>docs/openspec/changes/&lt;name&gt;/.comet.yaml</code>;
-  projects that retain the legacy layout continue to use{' '}
-  <code>openspec/changes/&lt;name&gt;/.comet.yaml</code>.
+  projects store Classic change state in <code>docs/openspec/changes/&lt;name&gt;/comet-state.yaml</code>
+  (legacy changes also support <code>.comet.yaml</code>, though the two cannot coexist); projects
+  that retain the legacy layout store the corresponding file under{' '}
+  <code>openspec/changes/&lt;name&gt;/</code>.
 </Warning>
 
 ## Responsibilities
 
 | Path                                                              | Responsibility                                                                                                | Who writes it                       |
 | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| `docs/openspec/changes/<name>/.comet.yaml`                        | Classic workflow state: phase, workflow, language, build decisions, verification result, and run-id link     | Agent and Comet scripts             |
-| `docs/openspec/changes/<name>/.comet/run-state.json`               | Engine Run details                                                                                            | Machine-owned                       |
-| `docs/openspec/changes/<name>/.comet/state-events.jsonl`            | Classic phase-transition audit with event, source, and effects                                              | Comet scripts                       |
+| `docs/openspec/changes/<name>/comet-state.yaml` (legacy `.comet.yaml`) | Classic workflow state: phase, workflow, language, build decisions, verification result, and recovery checkpoint | Agent and Comet scripts             |
+| `~/.comet` (workspace Runtime directory; `<change>/.comet/run-state.json` for legacy Compat) | Engine Run details (current step, pending action, trajectory, and artifact mapping) | Maintained automatically by Comet; do not edit manually |
+| `docs/openspec/changes/<name>/.comet/state-events.jsonl` (legacy Compat) | Classic phase-transition audit with event, source, and effects                                              | Comet scripts                       |
 | `docs/openspec/changes/`                                          | Active and archived changes                                                                                   | OpenSpec + Comet                    |
 | `docs/openspec/specs/`                                            | Main specifications merged from deltas at archive                                                            | OpenSpec                            |
 | `docs/superpowers/specs/`                                         | Design Docs                                                                                                   | Superpowers + Comet                 |
@@ -138,13 +135,14 @@ Only directories for features you use will exist. A project that has never used 
 - **Usually ignore**: `.comet/tmp/` and temporary runtime files.
 
 <Note>
-  The boundary between <code>.comet.yaml</code> and <code>run-state.json</code> is important:
-  <code>.comet.yaml</code> stores the <strong>user-understandable workflow projection</strong> such as
-  <code>phase</code>, <code>build_mode</code>, and <code>verify_result</code>, and links to Engine through
-  <code>run_id</code>. Full Run details live in <code>run-state.json</code>. The append-only event log
-  explains successful state transitions; it is not the current state source. Read
-  <code>.comet.yaml</code> for current progress and the event log when you need to understand why it
-  changed.
+  The boundary between <code>comet-state.yaml</code> (legacy <code>.comet.yaml</code>) and
+  underlying Run state is important: the state file stores the{' '}
+  <strong>developer-readable high-level workflow state</strong> such as <code>phase</code>,{' '}
+  <code>build_mode</code>, <code>verify_result</code>, and recovery checkpoints. Detailed execution
+  state is maintained by the user-level <code>~/.comet</code> Runtime directory (legacy Compat
+  layouts store it in <code>.comet/run-state.json</code> and log successful transitions in{' '}
+  <code>state-events.jsonl</code>). Read the state file for current progress, and inspect underlying
+  audit records only when you need to investigate why state changed.
 </Note>
 
 ## Next steps

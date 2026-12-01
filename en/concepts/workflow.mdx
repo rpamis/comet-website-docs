@@ -11,7 +11,7 @@ Classic chains OpenSpec and Superpowers into one recoverable engineering pipelin
 - Superpowers focuses on brainstorming, architecture design, plan breakdown, implementation, and acceptance
 - Comet enforces strict entry and exit criteria for each stage and saves the handoff context
 
-Stage Skills do not depend on conversation history: every invocation re-reads the active change, `.comet.yaml`, and the actual file state to decide the current stage, so you do not need to figure out for yourself whether you are in open, design, build, verify, or archive.
+Stage Skills do not depend on conversation history: every invocation re-reads the active change, the state file (`comet-state.yaml` for new changes, `.comet.yaml` for legacy changes), and the actual file state to decide the current stage, so you do not need to figure out for yourself whether you are in open, design, build, verify, or archive.
 
 **Classic primarily targets models in the capability tier below Fable 5 and GPT-5.6, or locally deployed 20B/30B small models.** For these models, explicit spec, design, planning, TDD, debugging, and review stages reduce omissions and process drift. Comet's existing real-world baseline evaluations confirm that this structure keeps task coverage and completion quality on lower-capability models. Fable 5, GPT-5.6, and similarly stronger models are often better served by the Native workflow, which has fewer constraints.
 
@@ -25,7 +25,7 @@ The rest of this page uses `<classic-root>` for the current Classic OpenSpec roo
 | Supported models        | Fable 5, below GPT-5.6 — models that need finer-grained steps and process constraints                                             |
 | Flow                    | open → design → build → verify → archive                                                                                          |
 | When you participate    | Only at decision points: requirements, the design approach, execution mode, verification failures, pre-archive confirmation       |
-| What recovery relies on | Calling `/comet` again; OpenSpec artifacts, `.comet.yaml`, and runtime evidence                                                   |
+| What recovery relies on | Calling `/comet` again; OpenSpec artifacts, the state file (`comet-state.yaml` / `.comet.yaml`), and runtime evidence |
 | Lightweight presets     | `/comet-hotfix` for bug fixes and `/comet-tweak` for medium changes; both skip design                                             |
 | Advanced details        | artifact handoff, routing decisions, archive flow — read during troubleshooting; see "Mechanism details and related pages" at the end |
 
@@ -68,31 +68,32 @@ When the route is `full` and there is no active change to resume, `/comet-classi
 - Pause point 3 picks the workspace isolation — `current` (current branch), `branch` (a new branch), or `worktree` (an isolated workspace; choose it directly when you clearly want parallelism);
 - Pause point 4 reviews the output: confirm the change name and scope, and that proposal/design/tasks match expectations.
 
-The artifacts land in `<classic-root>/changes/<name>/`, including `.comet.yaml`, `proposal.md`, `design.md`, and `tasks.md`, plus the delta spec (`specs/<capability>/spec.md`) when the change touches a capability. The full flow forbids one-shot proposal generation and forbids skipping brainstorming. When scope and naming are clear, requirement clarification and naming do not block by default — pause points appear only where you actually need to choose. The step-by-step open operations and artifact layout are in [open stage](/en/phases/open).
+The artifacts land in `<classic-root>/changes/<name>/`, including the state file (`comet-state.yaml` for new changes, `.comet.yaml` for legacy changes), `proposal.md`, `tasks.md`, and on-demand `design.md` plus the delta spec (`specs/<capability>/spec.md`) when the change touches a capability. The full flow forbids one-shot proposal generation and forbids skipping brainstorming. When scope and naming are clear, requirement clarification and naming do not block by default — pause points appear only where you actually need to choose. The step-by-step open operations and artifact layout are in [open stage](/en/phases/open).
 
 <Warning>
   Create changes only with `/comet-open`. Calling `/opsx:new` directly only generates OpenSpec
-  artifacts; it does not create `.comet.yaml`, and the change ends up outside the Comet state
-  machine.
+  artifacts; it does not create the `comet-state.yaml` (`.comet.yaml` for legacy changes) state
+  file, and the change ends up outside the Comet state machine.
 </Warning>
 
 ### design: confirm the technical approach (full only)
 
-After open completes, the full flow automatically chains to `/comet-design`. Comet first turns the open-phase artifacts into a handoff package with a script — the agent may not hand-write a summary in its place — then loads `brainstorming` to discuss the implementation approach, risks, and test strategy with you against the real context. Pause point 5 asks you to confirm the technical approach; the Design Doc (`docs/superpowers/specs/...-design.md`) is generated after confirmation, and only then does the guard advance to build.
+After open completes, the full flow automatically chains to `/comet-design`. Comet reads the formal OpenSpec documents from the open stage directly alongside the codebase, then uses `brainstorming` to discuss the implementation approach, risks, and test strategy with you; when submitting the design proposal, the Runtime generates a traceable handoff record. Pause point 5 asks you to confirm the technical approach; after confirmation, Comet finalizes the single formal Design Doc (written to the current change's `design.md` by default, or to a standalone `docs/superpowers/specs/...-design.md` when the project requires a separate document), and only then does validation advance to build.
 
 The design stage does not allow the agent to write a second requirements spec. When the delta spec lacks acceptance scenarios, the only legal move is a Spec Patch written back to OpenSpec; when a change exceeds the Spec Patch boundary (interface change, new component, data-flow change, and so on), return to brainstorming to realign or open a new change. Design details are in [design stage](/en/phases/design).
 
 ### build: write a plan and implement task by task
 
-`/comet-build` first dispatches a sub-agent that loads `writing-plans` to produce the implementation plan, then pause point 6 (the build joint decision) lets you decide in one go: continue executing immediately or pause and resume with a stronger model, and select the execution mode, TDD mode, and review mode.
+On entering `/comet-build`, Comet first confirms any missing or updated execution mode (including `autonomous`), TDD strategy, and review strictness with you before drafting the plan (pause point 6), then drafts the implementation plan. Once the plan is ready, execution continues by default; if you need to switch models, you can request a pause after plan generation (`plan-ready`).
 
 After that, tasks are implemented in the mode you chose:
 
-- `subagent-driven-development`: the main session only coordinates while background sub-agents implement tasks one by one; task-level reviews and fixes run per `review_mode`, and when a task passes, the main session checks it off in tasks.md and commits;
-- `executing-plans`: a lighter path where the main session executes directly;
+- `subagent-driven-development`: the main session coordinates and verifies while background implementation sub-agents implement and self-test tasks one by one; independent read-only review agents run per `review_mode`, and when a task passes, the main session verifies and checks it off in `tasks.md`;
+- `executing-plans`: a lighter path where the main session executes sequentially;
+- `autonomous`: autonomously drives full implementation and review according to the confirmed plan and configuration;
 - On a crash, test failure, or build failure, execution is forced through `systematic-debugging` to find the root cause before fixing.
 
-If execution turns up new tasks exceeding half of the initial tasks.md (pause point 7), Comet stops and asks whether to split them into a new change or keep them in the current one. For a comparison of the three execution modes, review modes, and the debugging protocol, see [build stage](/en/phases/build).
+If coding reveals that requirements have materially expanded, public behavior or acceptance criteria have changed, or an independently deliverable new feature has emerged (pause point 7), Comet pauses and asks whether to split it into a new change or expand the current change's scope (simply breaking tasks into finer steps or adding task items does not trigger a pause). For a comparison of execution modes, review modes, and the debugging protocol, see [build stage](/en/phases/build).
 
 ### verify: validate the implementation against the spec
 
@@ -106,13 +107,13 @@ After you confirm, `comet archive` delegates to the OpenSpec CLI to merge the de
 
 ## Five stages at a glance
 
-| Stage   | Owner       | Goal                                                   | Main artifacts                                                                       |
-| ------- | ----------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| open    | OpenSpec    | Turn an idea into an OpenSpec change                   | `proposal.md`, `design.md`, `tasks.md`, delta spec                                   |
-| design  | Superpowers | Deep technical design and finalize it                  | Design Doc (`docs/superpowers/specs/...-design.md`), handoff package                 |
-| build   | Superpowers | Write a plan and execute task by task                  | Implementation plan, code changes, checked-off tasks.md                              |
-| verify  | Both        | Confirm the implementation matches the design and spec | Verification report; `branch_status` stays `pending`                                 |
-| archive | OpenSpec    | Merge the delta spec and archive                       | `changes/archive/YYYY-MM-DD-<name>/`, archive annotations on the Design Doc and plan |
+| Stage   | Owner       | Goal                                                   | Main artifacts                                                                                                                          |
+| ------- | ----------- | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| open    | OpenSpec    | Turn an idea into an OpenSpec change                   | `proposal.md`, `tasks.md`, on-demand `design.md`, delta spec                                                                            |
+| design  | Superpowers | Deep technical design and finalize it                  | Formal Design Doc (default current change's `design.md`, or standalone `docs/superpowers/specs/...-design.md`), traceable handoff record |
+| build   | Superpowers | Write a plan and execute task by task                  | Implementation plan, code changes, checked-off `tasks.md`                                                                               |
+| verify  | Both        | Confirm the implementation matches the design and spec | Structured verification report (branch push and PR are handled in archive)                                                              |
+| archive | OpenSpec    | Merge the delta spec and archive                       | `changes/archive/YYYY-MM-DD-<name>/`, archive annotations on the Design Doc and plan                                                    |
 
 <Note>
   **Write release**: by default, writes inside the project but outside the artifact area are subject
@@ -138,12 +139,12 @@ hotfix and tweak both run open → build → verify → archive (skipping design
 
 The preset walkthrough is the same flow minus design: once the open guard completes, the change goes straight into build, and verify's failure handling and the pre-archive confirmation stay in place. The two differ only in how each builds — hotfix fixes tasks one by one manually (`build_mode` defaults to `direct`), while tweak executes through OpenSpec's native apply path.
 
-When a change no longer fits into a single change, or execution hits an escalation signal such as cross-module coordination, a new public API, a schema change, or a deep architectural issue, Comet pauses (pause point 10) and asks whether to stay on the preset or escalate to full; escalation goes through the `preset-escalate` channel only. The operations for escalation and mid-run rollback are in [Change Spec or roll back mid-workflow](/en/guides/mid-workflow-changes).
+When a change no longer fits into a single change, or execution hits an escalation signal such as cross-module coordination, a new public API, a schema change, or a deep architectural issue, Comet pauses (pause point 10) and asks whether to stay on the preset or escalate to full; escalation goes through the escalation confirmation flow (`propose-escalation` / `decide-escalation` on the SDK path, or `preset-escalate` on the legacy Compat path). The operations for escalation and mid-run rollback are in [Change Spec or roll back mid-workflow](/en/guides/mid-workflow-changes).
 
 ## Next steps
 
 - [Five-stage pause points and user selection points](/en/concepts/decision-points) — where you stop to decide
 - [Resuming interrupted work](/en/guides/resuming-workflow) — continue after an interruption, context compression, or a device change
 - [Large PRD splitting](/en/guides/prd-splitting) — split a large requirement into several independently deliverable changes
-- [State management](/en/concepts/state-management) — `.comet.yaml` fields and state guards
+- [State management](/en/concepts/state-management) — `comet-state.yaml` (legacy `.comet.yaml`) fields and state guards
 - [comet skill](/en/cli/skill) — install, view, and debug project Skills

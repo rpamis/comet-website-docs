@@ -248,11 +248,15 @@ COMET_FULL_040_BETA:
       base: benchmarks
 ```
 
-| Treatment             | 含义                                                             |
-| --------------------- | ---------------------------------------------------------------- |
-| `CONTROL`             | **无 Skill 基线**。评估 Agent 在未注入 Skill 时的表现。 |
-| `COMET_FULL_040_BETA` | 注入完整 Comet 工作流 Skill 包                                   |
-| 自定义                | 注入你自己的 Skill，用来对比"有 Skill vs 无 Skill"               |
+| Treatment             | 含义                                                               |
+| --------------------- | ------------------------------------------------------------------ |
+| `CONTROL`             | **无 Skill 基线**。评估 Agent 在未注入 Skill 时的表现。            |
+| `COMET_FULL_040_BETA` | 注入完整 Comet 0.4.0 beta 工作流 Skill 包（仅在 Comet 源码仓库提供） |
+| 自定义                | 注入你自己的 Skill，用来对比“有 Skill vs 无 Skill”                 |
+
+<Note>
+  历史 0.4.0 beta 对照样本（<code>COMET_FULL_040_BETA</code> 及对应 benchmark 目录）仅在 Comet 源码仓库中提供，npm 发布包不包含该历史样本目录。
+</Note>
 
 <Tip>
   对比实验的标准做法是 <code>CONTROL</code>（无 Skill）vs 你的 Skill treatment。两者的差值就是你的
@@ -274,7 +278,7 @@ flowchart LR
 | Profile           | 适合                 | 维度数 | 交互模式            |
 | ----------------- | -------------------- | ------ | ------------------- |
 | `generic`         | 任意通用 Skill 冒烟  | 7      | `none`（单轮）      |
-| `comet-workflow`  | 经典 `/comet` 五阶段 | 9      | `auto_user`（多轮） |
+| `comet-workflow`  | 经典 `/comet` 五阶段 | 10     | `auto_user`（多轮） |
 | `authoring-skill` | `/comet-any` 生成物  | 11     | `auto_user`（多轮） |
 
 <Note>
@@ -302,12 +306,12 @@ LLM-as-judge 是可选的补充评分机制。它不会替代规则型 `[RUBRIC]
   ，避免同一个配置同时扮演"选手"和"裁判"。
 </Info>
 
-### 1. 在 `eval/.env` 启用 judge
+### 1. 在用户级 `.env` 启用 judge
 
-把 judge 变量写进 Comet 仓库的 `eval/.env`：
+把 judge 变量写进用户级 `~/.comet/eval/.env`（Windows 为 `%USERPROFILE%\.comet\eval\.env`）；只有在源码仓库调试内置 harness 时，才修改仓库内的 `eval/.env`：
 
 ```bash
-# eval/.env
+# ~/.comet/eval/.env
 BENCH_LLM_JUDGE=1
 BENCH_JUDGE_MODEL=your-judge-model
 ```
@@ -318,37 +322,39 @@ BENCH_JUDGE_MODEL=your-judge-model
 [RUBRIC-JUDGE] status: skipped - BENCH_JUDGE_MODEL is required when BENCH_LLM_JUDGE=1
 ```
 
-### 2. 选择 judge 的认证方式
+### 2. 选择 judge 的 Agent 与认证方式
 
-如果你已在本机通过 `claude` CLI 完成认证，只需设置 `BENCH_JUDGE_MODEL`。harness 会在本机上调用 `claude` CLI 运行 judge。
+Judge 支持通过 `--judge-agent` 或 `BENCH_JUDGE_AGENT` 指定不同 Agent（包括 `claude-code`、`codex`、`qoder`、`codebuddy` 及自定义适配器，默认 `claude-code`）。
 
-如果你想让 judge 使用独立的 Anthropic 兼容代理，配置专用 endpoint 和 token：
+如果你希望 judge 使用独立的 Anthropic 兼容代理，配置专用 endpoint 和 token：
 
 ```bash
-# eval/.env
+# ~/.comet/eval/.env
 BENCH_LLM_JUDGE=1
 BENCH_JUDGE_MODEL=your-judge-model
 BENCH_JUDGE_BASE_URL=https://your-anthropic-compatible-endpoint
 BENCH_JUDGE_AUTH_TOKEN=your-judge-token
 ```
 
-也可以用 API key：
+也可以用 API key，或通过 `BENCH_JUDGE_AGENT` 指定其他裁判 Agent：
 
 ```bash
-# eval/.env
+# ~/.comet/eval/.env
 BENCH_LLM_JUDGE=1
+BENCH_JUDGE_AGENT=codex
 BENCH_JUDGE_MODEL=your-judge-model
-BENCH_JUDGE_BASE_URL=https://your-anthropic-compatible-endpoint
+BENCH_JUDGE_BASE_URL=https://your-openai-compatible-endpoint/v1
 BENCH_JUDGE_API_KEY=your-judge-api-key
 ```
 
 优先级是：
 
-| 配置                                              | 行为                                                          |
-| ------------------------------------------------- | ------------------------------------------------------------- |
-| `BENCH_JUDGE_BASE_URL` + `BENCH_JUDGE_AUTH_TOKEN` | 优先走 Anthropic Messages HTTP；HTTP header 使用 bearer token |
-| `BENCH_JUDGE_BASE_URL` + `BENCH_JUDGE_API_KEY`    | 优先走 Anthropic Messages HTTP；HTTP header 使用 API key      |
-| 只设置 `BENCH_JUDGE_MODEL`                        | 回退到本机 `claude` CLI                                       |
+| 配置                                                               | 行为                                                                            |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| 设置非 `claude-code` 的 `BENCH_JUDGE_AGENT`（如 `codex`、`qoder`） | 调用所选本机 Judge Agent CLI，并映射 `BENCH_JUDGE_*` 独立凭据                   |
+| `claude-code`（默认）+ `BENCH_JUDGE_BASE_URL` + `BENCH_JUDGE_AUTH_TOKEN` | 优先走 Anthropic Messages HTTP；HTTP header 使用 bearer token             |
+| `claude-code`（默认）+ `BENCH_JUDGE_BASE_URL` + `BENCH_JUDGE_API_KEY`    | 优先走 Anthropic Messages HTTP；HTTP header 使用 API key                  |
+| `claude-code`（默认）且仅设置 `BENCH_JUDGE_MODEL`                  | 回退到本机 `claude` CLI                                                         |
 
 <Note>
   如果同时设置 `BENCH_JUDGE_AUTH_TOKEN` 和 `BENCH_JUDGE_API_KEY`，auth token 优先。judge
@@ -412,7 +418,7 @@ comet eval ./generated-skill/comet/eval.yaml --html
 | ------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------- |
 | `BENCH_JUDGE_MODEL is required` | 开了 `BENCH_LLM_JUDGE=1`，但没设 `BENCH_JUDGE_MODEL`        | 补上 `BENCH_JUDGE_MODEL`                                  |
 | `(judge error: HTTP ...)`       | judge endpoint、token 或模型名不匹配                        | 检查 `BENCH_JUDGE_BASE_URL`、token、模型名                |
-| 没有 `[RUBRIC-JUDGE]` 行        | 没有启用 `BENCH_LLM_JUDGE=1`，或这次没有跑到 profile rubric | 确认 `eval/.env` 被加载，并先解决前面的 harness/task 失败 |
+| 没有 `[RUBRIC-JUDGE]` 行        | 没有启用 `BENCH_LLM_JUDGE=1`，或这次没有跑到 profile rubric | 确认 `~/.comet/eval/.env`（或当前 shell 变量）已加载，并先解决前面的 harness/task 失败 |
 
 ## 多轮交互：`auto_user` 模式
 
@@ -448,11 +454,13 @@ export BENCH_SIMULATOR_PROMPT_FILE=my-simulator-prompt.md
 ```bash
 # 1. 定义 task（按上面四文件 + 注册 index.yaml）
 
-# 2. 先 collect 排错，不消耗 token
-comet eval --task my-task --collect
+# 2. 使用 comet eval 评估本地 Skill（需传入目标路径；先 --collect 静态排错，再真实运行）
+comet eval ./my-skill --task my-task --collect
+comet eval ./my-skill --task my-task --html
 
-# 3. 运行评估（注入你的 Skill treatment）
-comet eval --task my-task --treatment MY_SKILL --html
+# 3. 如需在源码仓库中按指定 treatment 做 A/B 对照（--treatment 为 pytest 参数，仅源码 harness 支持）
+cd eval
+uv run pytest local/tests/tasks/test_tasks.py -k my-task --treatment=MY_SKILL -v
 
 # 4. 看报告
 # .comet/eval/runs/<experiment-id>/summary.html
@@ -464,19 +472,29 @@ comet eval --task my-task --treatment MY_SKILL --html
 2. **rubric 各维度分**：定位明显偏低的维度。
 3. **失败归因**（`harness`/`workflow`/`task`/`model`）：失败是 Skill 的问题，还是 task/环境的问题？
 
-## 评测 `/comet-any` 生成的包
+## 评测 `/comet-any` 生成的应用与清单
 
-`/comet-any` 生成的 Skill 包自带 `comet/eval.yaml` manifest，不需要你手写 task.toml。直接用 manifest 跑：
+`/comet-any` 产出的 SDK Skill 应用以 `application.json` 为入口，不需要手写 `task.toml`。直接传入 `application.json` 即可评估（输出结构化 JSON 结果，不搭配 `--html`）：
+
+```bash
+# 静态采集与评估计划预览
+comet eval ./weekly-report/application.json --collect
+
+# 运行真实评估
+comet eval ./weekly-report/application.json
+```
+
+如果你维护的是带 `comet/eval.yaml` 的自定义评估清单或旧版 Bundle，仍可通过 manifest 入口运行：
 
 ```bash
 # 发现预检查
 comet eval ./generated-skill/comet/eval.yaml --collect
 
-# 运行评估
+# 运行评估并生成 HTML 报告
 comet eval ./generated-skill/comet/eval.yaml --html
 ```
 
-manifest 会自动选 `authoring-skill` profile、注入推荐任务和质量门禁。manifest 的完整格式见[评估系统概览](/zh/eval/overview#comet-eval-yaml-清单格式)。
+`comet/eval.yaml` 会自动选择 `authoring-skill` profile、注入推荐任务和质量门禁，完整格式见[评估系统概览](/zh/eval/overview#comet-eval-yaml-清单格式)；SDK 应用评估详见[评估 SDK 应用](/zh/eval/applications)。
 
 ## 下一步
 

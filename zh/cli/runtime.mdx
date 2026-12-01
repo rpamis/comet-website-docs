@@ -14,32 +14,60 @@ description: '通过 JSON 请求启动、查看、推进和恢复 SDK 应用的�
 Agent 平台首次启动 Run 时传入应用包路径：
 
 ```bash
-comet runtime dispatch --application-file ./local-report/application.json --project-root . --request start.json --json
+comet runtime dispatch --application-file ./local-report/application.json --project-root . --request /tmp/start.json --json
 ```
 
-Agent 平台后续调用时复用已注册的应用标识和原 Run ID：
+Agent 平台后续调用时复用已注册或内置的应用标识和原 Run ID：
 
 ```bash
-comet runtime dispatch --application local-report --project-root . --request request.json --json
+comet runtime dispatch --application local-report --project-root . --request /tmp/request.json --json
 ```
 
-不要把某个应用的 Run ID 传给另一个应用，也不要新建 Run 重复执行已产生外部副作用的操作。
+也可以运行独立的可移植工作流 JSON 定义：
+
+```bash
+comet runtime dispatch --workflow ./workflow.json --root-dir .comet/runs --request /tmp/request.json --json
+```
+
+常用命令行参数：
+
+| 参数 | 说明 |
+| --- | --- |
+| `--request <file>` | 必填。包含 `operation` 与对应操作字段的 JSON 请求文件路径 |
+| `--application <id>` | 内置应用或当前项目已选中的 SDK 应用标识（四个内置应用为 `native`、`classic-full`、`classic-hotfix`、`classic-tweak`） |
+| `--application-file <file>` | 完整 SDK 应用包的 `application.json` 入口路径 |
+| `--workflow <file>` | 独立可移植工作流的 JSON 定义文件，可重复传入以注册多个工作流（需配合 `--root-dir`） |
+| `--root-dir <dir>` | 持久化 Runtime 状态目录；用于 `--workflow` 模式（内置应用固定使用内置存储） |
+| `--project-root <dir>` | 传入本次请求的项目上下文目录（默认 `.`） |
+| `--path <path>` | 在 Native 或内置 Classic 的 `claim` 请求中指定已知的项目相对目标路径，用于加载相关上下文 |
+| `--json` | 输出 JSON 格式结果（默认行为） |
+| `--details` | 返回完整的持久化 Run 与历史记录（`inspect` 默认已返回完整记录） |
+
+请求 JSON 文件应保存在项目工作区之外（例如操作系统临时目录），不要放进项目仓库中，避免被识别为未登记的候选输入文件。不要把某个应用的 Run ID 传给另一个应用，也不要新建 Run 重复执行已产生外部副作用的操作。
 
 ## 常用操作类型（operation）
 
 | 操作指令 | 说明 |
 | --- | --- |
-| `start` | 按当前工作流版本和输入参数启动新的 Run。 |
-| `inspect` | 读取当前保存的状态、待执行动作和等待确认项。 |
+| `start` | 按工作流版本和输入参数启动新的 Run。 |
+| `inspect` | 读取当前保存的完整状态、待执行动作和等待确认项。 |
+| `query` | 只读查询（不加载应用执行模块），支持 `view`：`current`、`summary`、`history`、`action`、`artifact`。 |
 | `next` | 按步骤依赖计算下一步待执行动作。 |
 | `execute` | 通过已配置的执行器运行当前待执行动作。 |
+| `dispatch-command` | 派发应用声明的自定义命令。 |
 | `claim` | 认领当前动作，交由指定 Agent 平台执行。 |
-| `record-outcome` | 回传外部动作的执行结果和状态。 |
-| `resolve-wait` | 提交当前等待确认项的用户决定。 |
+| `record-outcome` | 回传外部动作的执行结果和状态（支持 `outcome` 对象或基于 `receipt` 与 `result` 的收据回报）。 |
 | `record-evidence` | 提交步骤声明的测试或执行证据。 |
-| `retry` | 按流程允许的恢复路径重试失败步骤。 |
+| `invalidate-evidence` | 撤销仍处于 `pending` 状态的失效证据等待项并沿恢复路径处理。 |
+| `resolve-wait` | 提交当前等待确认项的用户决定。 |
+| `revise-wait` | 修订当前等待确认项的提案内容。 |
+| `mark-unknown` | 将执行状态不明的动作标记为未知，等待核对后恢复。 |
+| `retry` | 核对后按流程允许的恢复路径重试失败或未知动作。 |
+| `cancel` | 停止后续调度并保留已有工作现场。 |
+| `acknowledge-stopped` | 已认领动作的 Agent 平台停止执行及子任务后，回报停止确认与证据。 |
+| `inspect-storage-index` / `audit-storage-index` / `rebuild-storage-index` | 仅限固定应用：检查、审计或按 `expectedEpoch` 重建存储索引。 |
 
-启动请求中需要包含 `runId`、工作流 `id/version` 和输入参数 `input`。推进 Action 或提交 Wait 决定时，必须使用 `inspect` 返回的最新 ID，不要猜测或复用过期方案。
+启动请求（`start`）必须包含 `workflow`（含 `id` 与 `version`）和 `input`（可为 `null`），`runId` 为可选字段（省略时自动生成）。推进 Action 或提交 Wait 决定时，必须使用 `inspect` 返回的最新 `revision` 与 ID，不要猜测或复用过期方案。
 
 ## 动作执行与结果校验
 

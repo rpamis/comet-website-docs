@@ -77,7 +77,7 @@ description: 'review_mode 的三档审查模式、触发条件、修复轮次和
 
 ## verify 阶段的最终审查
 
-需要注意：**整个变更的最终代码审查只在 verify 阶段执行**，所有子任务完成后不会额外增加一次全量审查，而是直接进入 verify。`review_mode` 只决定 verify 阶段做不做这次审查：`off` 跳过并记录原因，`standard` 和 `thorough` 都会执行。
+需要注意：**整个变更的最终代码审查只在 verify 阶段执行**，所有子任务完成后不会额外增加一次全量审查，而是直接进入 verify。`review_mode` 决定 verify 阶段是否执行这次审查：`off` 跳过并记录原因，`standard` 和 `thorough` 都会执行。另外，完整流程选择 `autonomous` 执行模式时，禁止将 `review_mode` 设为 `off`，必须使用 `standard` 或 `thorough`。
 
 ## 哪些改动算风险任务
 
@@ -89,7 +89,7 @@ description: 'review_mode 的三档审查模式、触发条件、修复轮次和
 - 数据表结构变更或数据库迁移脚本；
 - 公共 API 或对外命令行参数有变动；
 - 实现者在总结里明确给出了带风险警告的结论（`DONE_WITH_CONCERNS`）；
-- 单个子任务的改动超过 200 行。
+- 单个子任务的改动超过 200 行，且经主会话核对存在逻辑复杂度或结构风险。
 
 ## 审查模型选择
 
@@ -106,7 +106,7 @@ description: 'review_mode 的三档审查模式、触发条件、修复轮次和
 `review_mode` 的优先级从高到低：
 
 ```text
-当前变更的 .comet.yaml  >  COMET_REVIEW_MODE 环境变量  >  .comet/config.yaml 中的 classic.review_mode  >  standard
+当前变更的 comet-state.yaml（历史 .comet.yaml）  >  COMET_REVIEW_MODE 环境变量  >  .comet/config.yaml 中的 classic.review_mode  >  standard
 ```
 
 ### 项目默认值
@@ -127,6 +127,11 @@ classic:
 <Accordion title="Agent 后台调用命令参考">
 
 ```bash
+# 默认 SDK 模式：提交并确认 build 执行配置（含 build_mode、tdd_mode、review_mode）
+comet state propose-build <change-name> --build-mode <mode> --tdd-mode <tdd|direct> --review-mode standard --json
+comet state decide-build <change-name> --decision approved --proposal-hash <proposalHash> --json
+
+# 旧版 Compat 模式兼容命令
 comet state set <change-name> review_mode standard
 ```
 
@@ -135,10 +140,10 @@ comet state set <change-name> review_mode standard
 ## 离开 build 阶段的条件
 
 `review_mode` 是完整流程离开 build 阶段时**必须满足的条件**：
-1. 阶段检查必须通过 `review_mode selected`；
-2. 状态流转命令 `comet-state transition build-complete` 会核对该字段。
+1. 在默认 SDK 模式下，必须已通过 `propose-build` / `decide-build` 确认 `review_mode`（`autonomous` 模式下禁止设为 `off`），并由 `comet state complete-build` 核验配置与检查结果；
+2. 在旧版 Compat 模式下，阶段守卫必须通过 `review_mode selected`，且由 `comet state transition <change-name> build-complete` 核对该字段。
 
-两项都通过后，任务才进入 verify 阶段。
+核验通过后，任务才进入 verify 阶段。
 
 ## 下一步
 

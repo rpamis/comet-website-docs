@@ -7,13 +7,13 @@ After a session is interrupted, the context is compressed, or the device is chan
 
 ## The shortest path
 
-Enter: In the Agent platform
+Enter in your Agent platform:
 
 ```text
-/comet continues
+/comet continue
 ```
 
-Comet does not rely on conversation history: Classic re-reads project configuration, OpenSpec documents, `.comet.yaml`, and runtime evidence.
+Comet does not rely on conversation history: in Classic mode, it re-reads project configuration, OpenSpec documents, the state file (`comet-state.yaml` for new changes; `.comet.yaml` is supported for legacy changes, and the two cannot coexist), and runtime evidence.
 
 <Tip>
   <strong>
@@ -26,7 +26,7 @@ Comet does not rely on conversation history: Classic re-reads project configurat
 
 ## You can also say "continue"
 
-Starting from 0.4.0-beta.4, `comet init` and `comet update` will incorporate a Comet recovery description into the project's `AGENTS.md` and `CLAUDE.md`. When a long-term task is compressed in context, continues across sessions or devices, the Agent may have forgotten that the current request originally belonged to Comet, and the user has not re-entered `/comet`. At this point, the Agent can first run the read-only `comet resume-probe` to determine whether "continue the previous login refactoring" corresponds to the existing change, and then decide whether to re-enter the workflow.
+`comet init` and `comet update` automatically inject a Comet recovery guide into the project's `AGENTS.md` and `CLAUDE.md`. When a long-running task encounters context compression, starts a new session, or switches devices, the Agent may have forgotten that the current session belongs to Comet, and you may not have entered a slash command. At this point, the Agent first runs the read-only `comet resume-probe` to determine whether a request like "continue the previous login refactoring" matches an existing change, and then decides whether to re-enter the workflow.
 
 | Scene                                                                                                                  | Detection results                                      |
 | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
@@ -52,21 +52,21 @@ The recovery ability of `/comet-classic` depends on several mechanisms:
 
 | Mechanism                                                | Explanation                                                                                                                                                                      |
 | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Re-read file state instead of trusting the conversation | Every recovery re-runs active change discovery and reads `.comet.yaml`, instead of guessing the stage from the chat history |
-| File state wins; metadata repairs itself | If `.comet.yaml` conflicts with the files, the files win. Comet corrects `.comet.yaml` before continuing |
-| Deterministic routing by stage | `phase`, `workflow`, `verify_result`, and related fields route to the matching stage Skill, including presets (`/comet-hotfix` for a hotfix build, `/comet-tweak` for a tweak build) |
+| **Re-read file state instead of trusting the conversation** | Every recovery re-runs active change discovery and reads the state file (`comet-state.yaml` or legacy `.comet.yaml`), instead of guessing the stage from the chat history |
+| **Rely on Runtime state and Guard checks** | Workflow state is governed by the `phase` returned by Runtime, Guard check results, and the current workspace binding. When records diverge from disk files, inspect and resolve the issues reported by the entry check rather than guessing the phase from files or rewriting state automatically |
+| **Deterministic routing by stage** | `phase`, `workflow`, `verify_result`, and related fields route to the matching stage Skill, including presets (`/comet-hotfix` for a hotfix build, `/comet-tweak` for a tweak build) |
 
-Routing during recovery (first match wins, subject to file state):
+Routing during recovery (first match wins):
 
 | Current status                                             | `/comet-classic` is routed to                                                         |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | `archived: true`                                           | The process has been completed.                                                       |
-| `verify_result: pass`                                      | `/comet-archive` (Confirm before filing first)                                        |
-| `verify_result: fail`                                      | Verify the failure decision blocking point (you can choose to fix or accept the bias) |
-| Check all of `phase: verify` or tasks                      | `/comet-verify`                                                                       |
-| `phase: build`                                             | According to workflow: `/comet-hotfix`/`/comet-tweak`/`/comet-build`                  |
+| `verify_result: pass`                                      | `/comet-archive` (pre-archive audit and confirmation)                                 |
+| `verify_result: fail`                                      | Automatically enters `/comet-build` to fix recorded failures; once the auto-fix limit is reached or a deviation needs acceptance, `/comet-verify` pauses and asks you how to proceed |
+| `phase: verify` or all tasks checked off                   | `/comet-verify`                                                                       |
+| `phase: build`                                             | According to workflow: `/comet-hotfix` / `/comet-tweak` / `/comet-build`              |
 | `phase: design` or an existing change without a Design Doc | `/comet-design`                                                                       |
-| `phase: open` or `.comet.yaml` is missing                  | `/comet-open`                                                                         |
+| `phase: open` or the state file is missing                 | `/comet-open`                                                                         |
 | No active change                                           | `/comet-open`                                                                         |
 
 As long as there is **one** active Classic change, `/comet-classic` automatically selects it; when there are multiple, it presents a list for you to choose from.
@@ -81,7 +81,7 @@ Simply run `/comet` or `/comet continue` from the target project directory. If m
 
 ## Restoring on a different device or platform
 
-Classic states that can be recovered across devices are saved in repository files: `.comet/config.yaml`, OpenSpec artifact roots (`docs/openspec/` for new projects), the change's `.comet.yaml`, running evidence, and `docs/superpowers/`. When opening the same repository on another device or platform, `/comet` reconstructs state from these files. For cross-device recovery of Native changes, see the [Recovery Playbook](/en/native/recovery-playbook).
+Classic states that can be recovered across devices are saved in repository files: `.comet/config.yaml`, OpenSpec artifact roots (`docs/openspec/` for new projects), the change's `comet-state.yaml` (legacy `.comet.yaml` supported), running evidence, and `docs/superpowers/`. When opening the same repository on another device or platform, `/comet` reconstructs state from these files. For cross-device recovery of Native changes, see the [Recovery Playbook](/en/native/recovery-playbook).
 
 <Note>
   Important note: Uncommitted workspace edits will not be pushed to the remote repository. Before
@@ -104,29 +104,25 @@ If the Agent platform compresses the context of a Classic change, enter `/comet`
 
 Classic normally resumes through `/comet`. Stage and preset entry points exist for manual control and debugging: `/comet-open`, `/comet-design`, `/comet-build`, `/comet-verify`, `/comet-archive`, `/comet-hotfix`, `/comet-tweak`.
 
-The guarantee is deterministic: each phase Skill locates its scripts and then runs that phase's entry check or recovery check. The stage is always determined by the current file state.
+Each stage Skill checks the current state on startup: during normal progression, it reuses the `continuation` returned by the previous step or runs `comet state check <change-name> <phase> --json`, and only appends `--recover` in a new session lacking context or after context compaction (all invoked automatically by the Agent in the background):
 
-```bash
-comet state check <change-name> <phase> --recover
-```
-
-- If the check shows that the actual phase, workflow, or evidence belongs to **another** Skill, switch as the script output and `/comet-classic` routing rules say, and **do not keep writing state in the wrong phase**.
-- If the working tree has uncommitted changes, attribute them first using the rule in `comet/reference/dirty-worktree.md`.
+- If the check shows that the actual `phase`, `workflow`, or evidence belongs to **another** stage, Comet automatically switches to the right stage based on the check output and **does not write new state in the wrong phase**.
+- If the working tree has uncommitted changes, Comet attributes them automatically according to its dirty-worktree rules.
 
 ```mermaid
 flowchart TD
-    A["Enter /comet-build or another stage entry point"] --> B["Locate scripts through scripts.md"]
-    B --> C["Run this stage's entry or recovery check with --recover"]
+    A["Enter /comet-build or another stage entry point"] --> B["Check current state (reuse continuation or state check)"]
+    B --> C["Append --recover in a new session or after context compaction"]
     C --> D{"Does the actual stage match?"}
     D -->|yes| E["Continue in the current stage"]
-    D -->|no| F["Switch to the correct Skill according to the script output"]
-    F --> G["Do not write state for the wrong stage"]
+    D -->|no| F["Switch to the correct Skill per check output"]
+    F --> G["Do not write state in the wrong stage"]
 ```
 
 <Tip>
   These checks let you <strong>skip the unified entry and Classic routing</strong> when you already
   know which stage you are in, and still protect the workflow: if the stage is wrong, the entry check
-  blocks a call that does not match the file state.
+  blocks any call that does not match the current state.
 </Tip>
 
 ## Recovery during the build phase
@@ -155,15 +151,16 @@ Build outputs excluded by `.gitignore`, such as `node_modules/` and `dist/`, are
 
 <Warning>
   A dirty worktree records code changes. It <strong>does not automatically advance</strong> the{' '}
-  <code>phase</code> in <code>.comet.yaml</code> or mark tasks complete in <code>tasks.md</code>.
-  State advances only after attribution, verification, and the phase guard checks succeed.
+  <code>phase</code> in the state file (<code>comet-state.yaml</code> / <code>.comet.yaml</code>) or
+  mark tasks complete in <code>tasks.md</code>. State advances only after attribution, verification,
+  and the phase guard checks succeed.
 </Warning>
 
 ## When you need to intervene
 
 `/comet-classic` advances unambiguous transitions on its own, but a **decision point** always needs your choice. These are the common cases during recovery:
 
-- **Verification failed** (`verify_result: fail`): decide whether to fix the problem or accept the deviation.
+- **Verification failed and hit the fix limit or requires deviation approval** (`verify_result: fail`): decide whether to continue targeted fixes or accept known deviations.
 - **Real plan-ready pause**: choose workspace isolation and execution mode.
 - **Missing build decision**: supply `isolation`, `build_mode`, and `tdd_mode`.
 - **Unattributed uncommitted changes**: state which change they belong to.
@@ -178,14 +175,14 @@ Both commands are diagnostic tools, not steps in recovery:
 | Command | When to use it |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `comet status` | `/comet-classic` routes incorrectly or the evidence does not match, and you need to check the current stage and whether declared artifacts still exist |
-| `comet doctor` | Environment or installation problems: the CLI or Skill is missing, `.comet.yaml` is malformed, or `/comet-classic` fails to start |
+| `comet doctor` | Environment or installation problems: the CLI or Skill is missing, the state file (`comet-state.yaml` / `.comet.yaml`) is malformed, or `/comet-classic` fails to start |
 
 ```bash
-comet status        # Show the active change's phase, tasks, and runtime_eval
+comet status        # Show the active change's phase, tasks, and artifact verification (runtime_check)
 comet doctor        # Diagnose installation, environment, and Skill integrity
 ```
 
-`runtime_eval` reports whether the evidence for the declared steps is actually on disk. When it fails, Comet tells you to run the command or restore the missing evidence.
+`runtime_check` (corresponding to `runtimeEval` in JSON output) verifies on disk whether the evidence for declared steps is intact. When evidence is missing, Comet prints a clear fix hint (such as `run <command> or restore missing evidence`).
 
 ## Next step
 

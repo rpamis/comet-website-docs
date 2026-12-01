@@ -15,10 +15,10 @@ Classic 模式完全基于磁盘文件持久化状态。Comet 会将每一次变
   <strong>禁止手动随意篡改状态文件：</strong>阶段守卫遵循失败关闭原则（Fail Closed），一旦检测到状态文件不一致或存在非法篡改，将直接阻断执行：
   <ul>
     <li>
-      <code>.comet.yaml</code> 中的 <code>phase</code> 只能由守卫校验放行或合法的状态流转命令推进，直接运行 <code>comet state set &lt;name&gt; phase &lt;value&gt;</code> 会被系统底层强行拒绝。
+      <code>comet-state.yaml</code>（历史 change 为 <code>.comet.yaml</code>）中的 <code>phase</code> 只能由守卫校验放行或合法的状态流转命令推进，直接运行 <code>comet state set &lt;name&gt; phase &lt;value&gt;</code> 会被系统底层强行拒绝。
     </li>
     <li>
-      <code>.comet/run-state.json</code> 等由系统自动维护的运行文件切勿手动编辑，也不要手动将未完成的 change 标记为归档（归档必须通过 <code>/comet-archive</code> 完成）。
+      <code>run-state.json</code> 等由 Comet 自动维护的运行文件切勿手动编辑，也不要手动将未完成的 change 标记为归档（归档必须通过 <code>/comet-archive</code> 完成）。
     </li>
     <li>
       若遇到状态异常，请参考 <a href="/zh/guides/state-recovery">状态损坏与恢复</a> 使用正规命令诊断，切勿手动强行伪造字段。
@@ -38,17 +38,17 @@ Classic 模式完全基于磁盘文件持久化状态。Comet 会将每一次变
 
 ### 状态机文件的分层分布
 
-| 文件名                      | 实际存放位置                                    | 维护与编辑规则                        | 核心作用                                          |
-| --------------------------- | ----------------------------------------------- | ------------------------------------- | ------------------------------------------------- |
-| `.comet.yaml`               | `<classic-root>/changes/<name>/.comet.yaml`     | 面向人类可读，由 `/comet` 守卫驱动维护 | 核心工作流状态：阶段、执行模式、测试验收结果      |
-| `.comet/run-state.json`     | `<changeDir>/.comet/` 或 `.comet/runs/<runId>/` | 由系统自动读写，切勿手动篡改          | 底层执行细节：当前执行步骤、待处理操作与运行轨迹  |
-| `.comet/state-events.jsonl` | `<classic-root>/changes/<name>/.comet/`         | 由系统自动追加，用户可随时查阅        | 记录历次成功状态流转（transition）的不可篡改审计流水 |
+| 文件名                      | 实际存放位置                                                                      | 维护与编辑规则                        | 核心作用                                             |
+| --------------------------- | --------------------------------------------------------------------------------- | ------------------------------------- | ---------------------------------------------------- |
+| `comet-state.yaml`（历史兼容 `.comet.yaml`） | `<classic-root>/changes/<name>/comet-state.yaml`（历史 change 为 `.comet.yaml`） | 面向人类可读，由 `/comet` 守卫驱动维护 | 核心工作流状态：阶段、执行模式、测试验收结果         |
+| `run-state.json`            | 用户级工作区 Runtime 目录（`~/.comet/.../classic-changes/<identity>/`，兼容读取旧仓库内 `.comet/` 记录） | 由 Comet 自动读写，切勿手动篡改       | 底层执行细节：当前执行步骤、待处理操作与运行轨迹     |
+| `state-events.jsonl`        | `<classic-root>/changes/<name>/.comet/`（历史 Compat 审计记录）                   | 由 Comet 自动追加，用户可随时查阅     | 记录历次成功状态流转（transition）的不可篡改审计流水 |
 
 ```mermaid
 flowchart LR
-  A[".comet.yaml<br/>每个变更独立一份"] --> B["用户可见的工作流状态<br/>phase / build_mode / verify_result"]
-  C[".comet/run-state.json<br/>底层运行状态"] --> D["机器维护的执行状态<br/>currentStep / pending / artifacts"]
-  E[".comet/state-events.jsonl<br/>变更专属流水"] --> F["追加式转换审计流水<br/>event / source / effects"]
+  A["comet-state.yaml（历史 .comet.yaml）<br/>每个变更独立一份"] --> B["用户可见的工作流状态<br/>phase / build_mode / verify_result"]
+  C["run-state.json<br/>用户级 Runtime 目录（兼容旧仓库内记录）"] --> D["由 Comet 自动维护的执行状态<br/>currentStep / pending / artifacts"]
+  E["state-events.jsonl<br/>变更专属流水"] --> F["追加式转换审计流水<br/>event / source / effects"]
   B --> G["status / doctor / guard 守卫"]
   D --> G
   F --> G
@@ -57,27 +57,27 @@ flowchart LR
 <p align="center">
   <img
     src="/assets/state-management-illustrations/01-state-layers.png"
-    alt="小鱼给 .comet.yaml、run-state 和 config.yaml 三层状态抽屉贴标签"
+    alt="小鱼给 comet-state.yaml、run-state 和 config.yaml 三层状态抽屉贴标签"
     width="800"
   />
 </p>
 
 <p align="center">
-  `.comet.yaml` 标明当前位置，底层运行状态保证精确恢复，事件流水清晰记录变更原因
+  `comet-state.yaml`（历史 `.comet.yaml`）标明当前位置，底层运行状态保证精确恢复，事件流水清晰记录变更原因
 </p>
 
 ### 快速判断进度的核心字段
 
 在运行 `comet status` 或恢复工作流时，系统重点核验以下关键字段：
 
-| 关键字段        | 核心业务含义                                                                                          |
-| --------------- | ----------------------------------------------------------------------------------------------------- |
-| `phase`         | 当前所处的工作流阶段；系统据此将你分发到对应的阶段 Skill                                              |
-| `workflow`      | 走完整的 full 流程还是 hotfix / tweak 预设，决定后续遵循哪套质量规范                                   |
-| `verify_result` | 验收测试是否达标。只有为 `pass` 才能进入归档；为 `fail` 时会自动打回 build 阶段修复                   |
-| `build_pause`   | 编码阶段内部是否处于等待状态。`plan-ready` 表示实施计划已起草完毕，正等待你选定执行模式与审查配置     |
-| `branch_status` | 远端交付状态。verify 阶段保持 `pending`；在归档前确认立即推送或创建 PR 后，归档完成时固化为 `handled` |
-| `archived`      | 该变更是否已经正式归档完结；已归档的任务不再作为活跃变更参与日常恢复                                  |
+| 关键字段        | 核心业务含义                                                                                                                                    |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `phase`         | 当前所处的工作流阶段；系统据此将你分发到对应的阶段 Skill                                                                                        |
+| `workflow`      | 走完整的 full 流程还是 hotfix / tweak 预设，决定后续遵循哪套质量规范                                                                            |
+| `verify_result` | 验收测试是否达标。只有为 `pass` 才能进入归档；为 `fail` 时会自动打回 build 阶段修复                                                             |
+| `build_pause`   | 编码阶段内部是否处于等待状态。`plan-ready` 表示计划已生成且你明确要求写完计划后暂停（例如切换模型）；恢复后直接沿用已确认的计划与配置           |
+| `branch_status` | 远端交付状态（历史 Compat 字段；SDK 路径改用 `complete-delivery` 核对提交与远端状态）。verify 阶段保持 `pending`，旧 Compat 路径在归档收尾时固化为 `handled` |
+| `archived`      | 该变更是否已经正式归档完结；已归档的任务不再作为活跃变更参与日常恢复                                                                            |
 
 ### 多任务并行开发时明确操作目标
 
@@ -101,19 +101,18 @@ comet state rebind <change-name>
 
 ## 关键参数的人工确认规则
 
-`.comet.yaml` 中的参数被严格划分为两类：一类是在关键节点需要你确认的业务与质量配置；另一类则是由系统在底层自动维护的运行流水。
+状态文件（`comet-state.yaml`，历史 change 为 `.comet.yaml`）中的参数被严格划分为两类：一类是在关键节点需要你确认的业务与质量配置；另一类则是由系统在底层自动维护的运行流水。
 
 ### 需要人工确认的关键决策字段
 
-| 字段名称              | 确认时机与规则                                                                                                  | 后续调整与生效范围                                                                                   |
-| --------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `language`            | 初始化时通过选择语言生成全局默认值；每个新变更在创建时从项目配置继承快照                                        | 修改全局配置仅对新建任务生效，不追溯已存在的任务（详见 [Classic 配置](/zh/classic/configuration)）    |
-| `isolation`           | open 阶段的工作区决策（停顿点 3）中由你明确选定 `current`、`branch` 或 `worktree`；分支名亦在该节点确认           | 选定后写入 `isolation` 并绑定当前分支 `bound_branch`；后续各阶段会强制校验分支匹配，禁止擅自跳动目录 |
-| `build_mode`          | build 阶段联合决策（停顿点 6）中选定 `subagent-driven-development`、`executing-plans` 或 `direct`               | 选用子代理模式需通过合法流程确认；full 流程使用 `direct` 模式需开启显式参数覆盖                  |
-| `tdd_mode`            | 在同一联合决策中选定 `tdd` 或 `direct`；轻量预设默认使用 `direct`                                                | `tdd` 强制先写失败用例；`direct` 虽然不强制红绿重构，但仍要求提供关联测试与回归证据                 |
-| `review_mode`         | 在同一联合决策中选定 `off`、`standard` 或 `thorough`；full 流程默认继承 `standard`，轻量预设固定为 `off`        | 详细机制与生效规则请参考 [代码审查机制](/zh/concepts/review-mode)                                    |
-| `context_compression` | 继承自项目配置中的 `classic.context_compression` 快照                                                           | 详见 [上下文交接与原文复用](/zh/concepts/context-compression)                                        |
-| `auto_transition`     | 继承自项目配置快照（默认为 `true`）                                                                             | 仅在任务未显式配置时可通过环境变量 `COMET_AUTO_TRANSITION` 临时覆盖，详见 [自动推进机制](/zh/concepts/auto-transition) |
+| 字段名称          | 确认时机与规则                                                                                                            | 后续调整与生效范围                                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `language`        | 初始化时通过选择语言生成全局默认值；每个新变更在创建时从项目配置继承快照                                                  | 修改全局配置仅对新建任务生效，不追溯已存在的任务（详见 [Classic 配置](/zh/classic/configuration)）                       |
+| `isolation`       | open 阶段的工作区决策（停顿点 3）中由你明确选定 `current`、`branch` 或 `worktree`；分支名亦在该节点确认                   | 选定后写入 `isolation` 并绑定当前分支 `bound_branch`；后续各阶段会强制校验分支匹配，禁止擅自跳动目录                     |
+| `build_mode`      | build 阶段联合决策（停顿点 6，写计划前）中选定 `subagent-driven-development`、`executing-plans`、`autonomous` 或 `direct` | 选用子代理模式需通过合法流程确认；full 流程使用 `direct` 模式需开启显式参数覆盖                                          |
+| `tdd_mode`        | 在同一联合决策中选定 `tdd` 或 `direct`；轻量预设默认使用 `direct`                                                         | `tdd` 强制先写失败用例；`direct` 虽然不强制红绿重构，但仍要求提供关联测试与回归证据                                      |
+| `review_mode`     | 在同一联合决策中选定 `off`、`standard` 或 `thorough`；full 流程默认继承 `standard`，轻量预设固定为 `off`                  | 详细机制与生效规则请参考 [代码审查机制](/zh/concepts/review-mode)                                                        |
+| `auto_transition` | 继承自项目配置快照（默认为 `true`）                                                                                       | 仅在任务未显式配置时可通过环境变量 `COMET_AUTO_TRANSITION` 临时覆盖，详见 [自动推进机制](/zh/concepts/auto-transition)   |
 
 若在流程中漏选了某些必填配置，守卫会在离开当前阶段前明确拦截，并引导你回到对应节点补选，无需手工编辑文件。
 
@@ -121,17 +120,17 @@ comet state rebind <change-name>
 
 以下安全门禁同时存在于 `comet-guard` 与状态流转内核两道防线中：
 
-| 关键阶段切换                              | 底层强制核验的约束条件                                                                            |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `build → verify` 放行前                   | `isolation` 必须合法选定，且工作区目录与绑定分支严格吻合                                          |
-| `build → verify` 放行前                   | `build_mode` 必须已完成明确选择                                                                   |
-| 启用 `subagent-driven-development` 时     | 必须包含合法的调度确认标记                                                                        |
-| full 完整流程离开 build 阶段时            | `tdd_mode` 必须明确为 `tdd` 或 `direct`                                                           |
-| full 完整流程离开 build 阶段时            | `review_mode` 必须明确为 `off`、`standard` 或 `thorough`                                          |
-| `verify → archive` 放行前                 | `verify_result` 必须明确为 `pass`                                                                 |
-| 验收通过转换（`verify-pass`）             | 对应的结构化验证报告 `verification_report` 必须在磁盘上真实存在，且分支状态为 `pending`           |
-| 执行最终归档命令时                        | 必须完成人工归档确认（`archive_confirmation: confirmed`）                                        |
-| 归档收尾完成时                            | 用户确认远端交付；归档完毕后标记 `branch_status: handled` 并将最终状态提交至独有的 Git 归档记录中 |
+| 关键阶段切换                          | 底层强制核验的约束条件                                                                                                                      |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `build → verify` 放行前               | `isolation` 必须合法选定，且工作区目录与绑定分支严格吻合                                                                                    |
+| `build → verify` 放行前               | `build_mode` 必须已完成明确选择                                                                                                             |
+| 启用 `subagent-driven-development` 时 | 必须包含合法的调度确认标记                                                                                                                  |
+| full 完整流程离开 build 阶段时        | `tdd_mode` 必须明确为 `tdd` 或 `direct`                                                                                                     |
+| full 完整流程离开 build 阶段时        | `review_mode` 必须明确为 `off`、`standard` 或 `thorough`                                                                                    |
+| `verify → archive` 放行前             | `verify_result` 必须明确为 `pass`                                                                                                           |
+| 验收通过转换（`verify-pass`）         | 对应的结构化验证报告 `verification_report` 必须在磁盘上真实存在                                                                             |
+| 执行最终归档命令时                    | 必须完成人工归档确认（`archive_confirmation: confirmed`）                                                                                   |
+| 归档收尾完成时                        | 按已确认的方式创建唯一的归档 Git 提交并完成远端操作（如推送或创建 PR）；SDK 路径经 `complete-delivery` 核对提交与远端状态后结束 Run（旧 Compat 路径标记 `branch_status: handled` 并用 `delivery --verify` 核对） |
 
 <Note>
   直接运行 <code>comet state set &lt;name&gt; phase &lt;value&gt;</code> 会被系统底层强行拦截。阶段推进只能通过 <code>comet guard --apply</code> 检查放行或通过合法的状态流转命令推进。
@@ -170,39 +169,39 @@ Classic 状态流转均遵从严格的事件驱动模型。每一次成功的阶
 
 详细排查流程与修复方法请参考 [状态损坏与恢复](/zh/guides/state-recovery)。
 
-## 附录：`.comet.yaml` 核心字段速查表
+## 附录：`comet-state.yaml` 核心字段速查表
 
-每个活跃 change 目录下的 `.comet.yaml` 包含如下规范字段：
+每个活跃 change 目录下的 `comet-state.yaml`（历史 change 为 `.comet.yaml`）包含如下规范字段：
 
 ### 基础元数据与阶段控制
 
-| 字段名            | 数据类型 / 允许值                                      | 核心说明                                                                                      |
-| ----------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| `workflow`        | `full` \| `hotfix` \| `tweak`                          | 当前变更采用的工作流模式                                                                      |
-| `language`        | `en` \| `zh-CN`                                        | 产物主输出语言，由创建时从项目配置继承                                                        |
-| `phase`           | `open` \| `design` \| `build` \| `verify` \| `archive` | 当前所处阶段。初始化为 `open`，通过守卫核验后向前推进                                         |
-| `auto_transition` | `true` \| `false`                                      | 阶段守卫放行后是否自动调用下一步 Skill                                                        |
+| 字段名            | 数据类型 / 允许值                                      | 核心说明                                              |
+| ----------------- | ------------------------------------------------------ | ----------------------------------------------------- |
+| `workflow`        | `full` \| `hotfix` \| `tweak`                          | 当前变更采用的工作流模式                              |
+| `language`        | `en` \| `zh-CN`                                        | 产物主输出语言，由创建时从项目配置继承                |
+| `phase`           | `open` \| `design` \| `build` \| `verify` \| `archive` | 当前所处阶段。初始化为 `open`，通过守卫核验后向前推进 |
+| `auto_transition` | `true` \| `false`                                      | 阶段守卫放行后是否自动调用下一步 Skill                |
 
 ### 实施与审查配置
 
-| 字段名                | 数据类型 / 允许值                                              | 核心说明                                                                                      |
-| --------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `build_mode`          | `subagent-driven-development` \| `executing-plans` \| `direct` | 编码实施模式                                                                                  |
-| `build_pause`         | `null` \| `plan-ready`                                         | build 内部暂停标记。`plan-ready` 表示实施计划已就绪，正等待用户确认                           |
-| `tdd_mode`            | `tdd` \| `direct`                                              | 是否采用严格的测试驱动开发规范                                                                |
-| `review_mode`         | `off` \| `standard` \| `thorough`                              | 自动化代码审查强度，详见 [代码审查机制](/zh/concepts/review-mode)                             |
-| `isolation`           | `current` \| `branch` \| `worktree`                            | 工作区环境隔离策略，创建时由用户明确确认                                                      |
-| `bound_branch`        | Git 分支名或 `null`                                            | 当前变更绑定的专属 Git 分支，防止意外分支漂移                                                 |
+| 字段名         | 数据类型 / 允许值                                                               | 核心说明                                                                                              |
+| -------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `build_mode`   | `subagent-driven-development` \| `executing-plans` \| `autonomous` \| `direct`  | 编码实施模式                                                                                          |
+| `build_pause`  | `null` \| `plan-ready`                                                          | build 内部暂停标记。`plan-ready` 表示计划已生成且你明确要求写完计划后暂停（例如切换模型），恢复后直接沿用已确认的计划与配置 |
+| `tdd_mode`     | `tdd` \| `direct`                                                               | 是否采用严格的测试驱动开发规范                                                                        |
+| `review_mode`  | `off` \| `standard` \| `thorough`                                               | 自动化代码审查强度，详见 [代码审查机制](/zh/concepts/review-mode)                                     |
+| `isolation`    | `current` \| `branch` \| `worktree`                                             | 工作区环境隔离策略，创建时由用户明确确认                                                              |
+| `bound_branch` | Git 分支名或 `null`                                                             | 当前变更绑定的专属 Git 分支，防止意外分支漂移                                                         |
 
 ### 验收与归档
 
-| 字段名                | 数据类型 / 允许值             | 核心说明                                                                                      |
-| --------------------- | ----------------------------- | --------------------------------------------------------------------------------------------- |
-| `verify_result`       | `pending` \| `pass` \| `fail` | 自动化质量验收结论                                                                            |
+| 字段名                | 数据类型 / 允许值             | 核心说明                                                                                                   |
+| --------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `verify_result`       | `pending` \| `pass` \| `fail` | 自动化质量验收结论                                                                                         |
 | `verify_failures`     | 整数（系统自动计数）          | 连续验证失败次数。单次失败递增，测试通过后归零；前 3 次自动退回 build 修复，连续失败到第 4 次时强制暂停，由你决定 |
-| `verification_report` | 相对路径字符串                | 最终结构化验证报告的磁盘路径，验收通过前必须真实存在                                          |
-| `branch_status`       | `pending` \| `handled`        | 远端分支交付状态，在归档确认后标记为 `handled`                                                |
-| `archived`            | `true` \| `false`             | 标记变更是否已完结归档                                                                        |
+| `verification_report` | 相对路径字符串                | 最终结构化验证报告的磁盘路径，验收通过前必须真实存在                                                       |
+| `branch_status`       | `pending` \| `handled`        | 远端分支交付状态（旧 Compat 路径在归档收尾后标记为 `handled`；SDK 路径改由 `complete-delivery` 核对）      |
+| `archived`            | `true` \| `false`             | 标记变更是否已完结归档                                                                                     |
 
 ## 下一步
 

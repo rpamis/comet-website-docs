@@ -18,7 +18,7 @@ description: 'Comet 如何用评估驱动 Skill 演进。Spec Coding 类 Skill �
 
 ## 将评估结果接入发布流水线
 
-评估需要与「创作 → 评测 → 发布」全流程集成，才能持续保障 Skill 交付质量。Comet 的做法是将 Eval 证据设为发布的硬性前置门禁：如果缺少针对当前草稿版本的评测报告、Eval 运行未通过，或评测证据指向旧的 commit hash，该 Skill 均无法执行发布。
+评估需要与“创作 → 验收与评测 → 安装分发”流程结合，才能持续保障 Skill 交付质量。在 `/comet-any` 中，本地产物验收是安装分发前的必需门禁，模型 Eval 则作为可选的客观质量依据（允许显式跳过，并记录跳过状态）；验收与 Eval 证据均绑定当前应用的 `contentHash` / `applicationHash`，内容修改后旧证据自动失效，不能直接用于当前版本的安装分发。
 
 修改 Skill 后，使用同一任务集重新运行评估，并根据以下信号决定下一步：
 
@@ -34,9 +34,9 @@ flowchart LR
     Fix2 --> Improve
     Fix3 --> Improve
     Improve --> ReRun["重跑评估<br/>和冻结基线对比"]
-    ReRun --> Gate{"达到发布门禁?"}
+    ReRun --> Gate{"达到质量标准?"}
     Gate -->|否| Run
-    Gate -->|是| Publish["进入 publish"]
+    Gate -->|是| Publish["通过验收并安装分发"]
     NotSkill --> Run
 ```
 
@@ -87,14 +87,14 @@ SWE-bench 家族是代码智能评测的事实标准：给定真实 GitHub issue
 | "成功"的定义          | patch 通过测试                    | 产物正确 + 流程证据（阶段顺序、决策点、可恢复状态）    |
 | 是否关注 Skill 被调用 | 不涉及                            | 核心关注：Skill 必须被真实调用并留下证据               |
 | 能力 vs 可靠性        | 主要看通过率                      | 显式区分 `pass@k`（能力）和 `pass^k`（可靠性）         |
-| 对比方式              | 绝对通过率                        | 有/无 Skill 的增量对比（treatment 体系）               |
+| 对比方式              | 绝对通过率                        | 有/无 Skill 的增量对比（实验条件对照）                 |
 
 核心区别在于评估问题本身不同。
 SWE-bench 把模型、harness 和增强（augmentation）的效果合并为一个通过率。
 而 Skill 评估要回答的是对照问题：同一任务、同一模型下，加入 Skill 后是变好还是变差，幅度有多大。
 这个问题无法用纯模型评测直接回答。
 
-Comet 用 treatment 体系做有/无 Skill 对照：`CONTROL`（无 Skill 基线）对比 `COMET_FULL`（注入完整 Skill 栈），同一任务、同一隔离环境，唯一变量是 Skill。这样可以单独测量 Skill 的边际效果，避免将模型自身能力计入 Skill 收益。
+Comet 用实验条件对照做有/无 Skill 对比：例如 `CONTROL`（无 Skill 基线）对比 `COMET_FULL_040_BETA`（注入完整 Skill 栈的历史 0.4.0 beta 样本，位于源码仓库），同一任务、同一隔离环境，唯一变量是 Skill。这样可以单独测量 Skill 的边际效果，避免将模型自身能力计入 Skill 收益。
 
 ## 绑定 Skill 的评测，目前还没有金标准
 
@@ -144,7 +144,7 @@ Comet 的做法是可选的 LLM-as-judge：由裁判模型读取 workspace 产�
 
 SkillsBench 出于确定性，未采用 LLM-as-judge 打分。Comet 的取舍是：确定性测试承担"是否正确"的硬性判定，LLM judge 补充"是否深入"的定性判断，两者分工互补。
 
-源码位置：`eval/scaffold/python/llm_judge.py`（comet-workflow）、`generic_llm_judge.py`（通用）。judge 复用被测 Agent 相同的 `claude` CLI，不引入额外依赖。
+源码位置：`eval/scaffold/python/llm_judge.py`（comet-workflow）、`generic_llm_judge.py`（通用）、`judge_config.py`（Judge 配置）。Judge 支持通过 `--judge-agent` 或 `BENCH_JUDGE_AGENT` 切换多个 Agent（包括 `claude-code`、`codex`、`qoder`、`codebuddy` 及自定义适配器）；配置独立 Judge 端点时直接通过 Anthropic Messages HTTP 接口调用，不强制依赖 `claude` CLI。
 
 ### 难题三：如何设计指标
 
@@ -153,7 +153,7 @@ SkillsBench 出于确定性，未采用 LLM-as-judge 打分。Comet 的取舍是
 | 指标层                                  | 回答的问题               | 类型                       |
 | --------------------------------------- | ------------------------ | -------------------------- |
 | 任务校验器（产物存在 + 验证脚本零失败） | 这次是否正确             | 硬性判定（决定 pass/fail） |
-| rubric 多维分（7/9/11 维，加权汇总）    | 哪里强、哪里弱、差距多少 | 信息性（诊断）             |
+| rubric 多维分（7/10/11 维，加权汇总）   | 哪里强、哪里弱、差距多少 | 信息性（诊断）             |
 | pass@k / pass^k                         | 能否做到 / 能否每次做到  | 信息性（分布）             |
 
 分层的核心目的，是把“是否正确”和“质量高低”拆开。
@@ -209,22 +209,6 @@ Comet 的 LangSmith 集成复用同一套本地任务套件，把评估跑进真
 这使得评估具备进入生产的两项能力：横向对比（在 LangSmith 实验门户中对比多次运行和多个版本）和纵向下钻（查看每次工具调用和 Skill 触发的完整轨迹，定位失败发生的步骤）。
 
 源码位置：LangSmith 套件在 `eval/langsmith/`，tracing 上下文在 `scaffold/python/validation/runner.py`，客户端在 `scaffold/python/utils.py` 的 `get_langsmith_client`。
-
-## 小结
-
-评测模型能力已经有较成熟的基准。
-但“绑定到 Agent 的 Skill 是否有效”仍是开放问题。
-Comet eval 的实践路径是：
-
-- 把 Skill 评测当成多轮交互问题处理，用双 Agent 自动交互跑完整流程，而不是单轮执行。
-- 把确定性测试与定性判断分工：任务校验器负责硬性判定，LLM judge 补充深度评估。
-- 用 pass@k/pass^k 区分能力和可靠性，让优化方向更明确。
-- 用 Docker 隔离、只读挂载、密钥白名单保证环境可复现。
-- 用 CLAUDE.md 契约和调用证据门禁保证 Skill 被真实调用。
-- 用 LangSmith 集成接入企业级可观测平台。
-
-这些问题目前仍未完全解决，SkillsBench 的开放问题清单也说明了这一点。
-Comet eval 为评估链路的每个环节提供了可解释、可审计、可复现的工程实现，让评估能够持续运行并驱动 Skill 演进。
 
 ## 参考文献
 

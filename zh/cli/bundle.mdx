@@ -27,71 +27,19 @@ flowchart LR
   G --> H["distribute<br/>分发至各 Agent 平台"]
 ```
 
-## Skill Creator 指令已并入 comet creator
+## 查看现有 Bundle 状态
 
-自 0.4.0-beta.1 起，Skill 创作统一使用 `comet creator`。下列旧版 Bundle 命令别名已废弃：
+`comet bundle list` 和 `comet bundle status` 是查看底层 Bundle 草稿与发布状态的正式子命令，不读取 SDK Creator Run 列表：
 
-```text
-comet bundle factory-*
-comet bundle authoring-*
-comet bundle list
-comet bundle status
+```bash
+# 列出项目中的全部 Bundle 状态
+comet bundle list --project . --json
+
+# 查看指定 Bundle 的草稿哈希、评测与审批证据及下一步建议
+comet bundle status <name> --project . --json
 ```
 
-旧命令与当前命令的对应关系：
-
-| 历史预发布别名 | 当前标准指令 |
-| --- | --- |
-| `comet bundle factory-guide` | `comet creator guide` |
-| `comet bundle candidates` | `comet creator candidates` |
-| `comet bundle factory-propose` | `comet creator propose` |
-| `comet bundle factory-init` | `comet creator init` |
-| `comet bundle factory-resolve` | `comet creator resolve` |
-| `comet bundle factory-generate` | `comet creator generate` |
-| `comet bundle authoring-plan` | `comet creator authoring-plan` |
-| `comet bundle authoring-record` | `comet creator authoring-record` |
-| `comet bundle list/status` | `comet creator list/status` |
-
-## 创作协议（Authoring Protocol）
-
-`/comet-any` 生成的 Skill 可以包含业务规则和执行步骤。生成过程遵循**创作协议（Authoring Protocol）**：多个相互独立的创作通道（Lane）组成一个有向无环图，每条通道产出的内容都要通过 Schema 校验，最后经过多个维度的代码评审。
-
-### 分批执行与多通道并行
-
-创作分**批**进行，同一批里的通道可以并行，后一批依赖前一批的结果：
-
-```mermaid
-flowchart LR
-    W1["第 1 批（可并行）<br/>script / reference / pause-points"] --> W2["第 2 批（依赖第 1 批）<br/>workflow-entry / skill-core"]
-    W2 --> B["Barrier（统一评审）<br/>skill-review 多轮投票评审"]
-    B --> R["写入 Bundle<br/>authoring-record"]
-```
-
-| 创作通道（Lane） | 核心交付物 | 职责 |
-| --- | --- | --- |
-| `script` | 运行时脚本：workflow-state、workflow-guard、workflow-handoff、comet-plan、comet-check、comet-hook-guard | 生成驱动状态机流转的 6 个执行脚本 |
-| `reference` | workflow-protocol、resolved-skills、composition-report、authoring-lanes | 产出工作流协议和 Skill 依赖组合的记录 |
-| `pause-points` | decision-points、recovery | 保存决策停顿点和中断恢复规则 |
-| `workflow-entry` | 入口 Skill 正文（Decision Core） | 编写入口 Skill 中负责调度和分发的主逻辑 |
-| `skill-core` | 节点 Skill 正文（Guidance） | 编写各业务节点的执行指导 |
-| `skill-review` | skill-review 评审结论报告 | 作为最后一道质量检查（Barrier） |
-
-执行创作协议时，创作 Agent 使用 `comet creator authoring-plan` 和 `comet creator authoring-record`：
-
-- **生成创作计划**：输出本次要执行的 Lane、各 Lane 的交付物和创作深度（`quick` 只覆盖主要通道，`full` 覆盖全部通道）；
-- **Schema 校验**：各 Lane 提交的 JSON 必须符合该通道的数据结构，状态只能是 `DONE`/`DONE_WITH_CONCERNS`/`NEEDS_CONTEXT`/`BLOCKED`，并且带有产物清单、发现的问题（findings）和证据字段；
-- **核对声明的文件（Claims Validation）**：Lane 声明产出的每个文件都必须真实存在于磁盘上，且内容哈希一致；
-- **写入 Bundle 创作状态**：校验通过后，把结果写入 Bundle 创作状态（`BundleAuthoringState`），记录通道状态、问题严重程度（`critical`/`important`/`minor`）和评审证据；
-- **评审证据**：`skill-review` 通道记录评审方式（`deterministic-check-only`/`llm-single`/`llm-multivote`）、投票结果、评审维度和缺陷清单，评审结论不能写死为“全部通过”。
-
-### 生成文档的两个区域（Authored Zones）
-
-编译生成的 `SKILL.md` 分成两个区域：
-
-- **Auto zone（自动生成区）**：Frontmatter 元数据、路由分发表、入口和出口的阶段检查、证据格式声明和中断恢复说明。这部分由框架模板自动生成。
-- **Authored zone（创作区）**：入口文档的 `## Decision Core` 和各节点的 `## Guidance`，由专门的子 Agent 结合具体项目编写。
-
-工作流节点分为两类。`delegates` 节点只负责调用已有的外部 Skill，本身只需要简短的路由说明；`substance` 节点负责工作流的主要逻辑，必须有具体的执行指导。如果某个 `substance` 节点缺少创作指导，生成器会在生成的文档里写入带警示的 `AUTHORING PENDING` 占位符，并把它列进未完成节点清单。**这样的 Bundle 不能进入发布就绪状态**，避免分发缺少指导的节点。
+如果是基于 `/comet-any` 创作的 SDK 工作流应用，请直接参考 [comet creator](/zh/cli/creator)（提供 `start`、`list`、`status`、`next`、`dispatch`、`guide` 和 `candidates` 七个子命令），不要与底层 Bundle 命令混用。
 
 ## draft 与 compile 调试指令
 
@@ -162,7 +110,7 @@ comet bundle distribute <name> --platform <id> --scope project --json
 | --- | --- |
 | `--project <dir>` | 目标项目根目录（默认为 `.`，即当前工作区） |
 | `--json` | 输出结构化的 JSON，供脚本解析 |
-| `--platform <id>` | 目标平台标识符（可多次传入，绑定多个平台） |
+| `--platform <id>` | 目标平台标识；`compile`、`review-summary`、`publish` 只接收单个平台，仅 `distribute` 支持多次传入绑定多个平台 |
 | `--scope <project\|global>` | 分发范围（项目目录或全局用户目录） |
 | `--level <quick\|full>` | 评测的工作量和覆盖范围 |
 | `--result <path>` | 评测结果文件的绝对路径 |

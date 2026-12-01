@@ -1,36 +1,82 @@
 ---
 title: 'Auto-transition'
-description: 'Understand how Comet automatically advances between phases, when it stops, and how auto_transition changes handoff behavior.'
+description: 'Understand how Classic automatically detects the current stage, advances state transitions, chains into the next Skill, and recovers from breakpoints.'
 ---
 
-When a project is configured for Classic, `/comet-classic` reads the current phase, advances state, and selects the next Skill. This page explains that sequence and how recovery behaves around it.
+When a project is configured for Classic, typing `/comet` in conversation hands control to `/comet-classic`, which detects the current stage of the active change, advances the internal state machine, and decides whether to invoke the next stage Skill automatically. This page explains the stage-detection logic, handoff rules, and recovery behavior.
+
+## Phase advancement vs. auto-chaining
+
+Auto-transition consists of two distinct underlying actions:
+
+| Action                | Component             | What it does                                                                                                  | Affected by `auto_transition`        |
+| --------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| **Phase advancement** | `comet guard --apply` | Updates `phase` in the state file (`comet-state.yaml` / legacy `.comet.yaml`) after guard checks pass         | No; always executes when stage criteria are met |
+| **Auto-chaining**     | `comet state next`    | Decides whether to invoke the next stage Skill automatically after the phase updates                          | Yes; controlled by `classic.auto_transition` |
+
+<Warning>
+  <strong>Phase advancement always runs</strong>: whenever the current stage meets its exit criteria,
+  running the guard with <code>--apply</code> advances <code>phase</code> to the next stage.{' '}
+  <code>auto_transition</code> only controls whether the next Skill is invoked automatically in the
+  same session. At every human decision point, the workflow always pauses and waits for your
+  confirmation regardless of <code>auto_transition</code>.
+</Warning>
 
 <p align="center">
   <img
     src="/assets/auto-transition-illustrations/01-phase-vs-next.png"
-    alt="Xiaoyu pushes phase beads through a guard while the auto_transition switch controls the next handoff"
+    alt="Little Fish pushes phase beads through a guard while the auto_transition switch controls the next handoff"
     width="800"
   />
 </p>
 
-## Phase advancement and handoff
+<p align="center">Phase advancement records the updated state, while auto-chaining controls whether the next stage Skill is loaded automatically</p>
 
-After a phase completes, the Agent runs the phase guard in the background. If the guard passes, the Agent runs `comet state next` to determine whether the next step is automatic, manual, or done.
+## How automatic detection works
 
-| Result         | Meaning                         |
-| -------------- | ------------------------------- |
-| `NEXT: auto`   | Continue into the next Skill.   |
-| `NEXT: manual` | Stop and show the next command. |
-| `NEXT: done`   | Workflow is complete.           |
+Every time you invoke `/comet`, Comet scans files on disk and the state machine directly instead of relying on conversation history.
+
+### Step 0: scan active changes
+
+1. **Preset detection (highest priority)**: if the request matches a hotfix or tweak workflow, invoke the matching lightweight preset Skill directly.
+2. Otherwise, Comet runs `comet classic openspec -- list --json` through its adapter to list all unarchived changes in the project.
+3. Comet responds based on the number of active changes and your input:
+
+| Active changes | Your input               | System response                                                                           |
+| -------------- | ------------------------ | ----------------------------------------------------------------------------------------- |
+| 0              | Normal task description  | Invoke `/comet-open` to start a new change                                                |
+| 1              | `/comet <new request>`   | Ask whether to continue the active change or start a separate change for the new request  |
+| Multiple       | `/comet <new request>`   | Ask whether to continue an existing change or start a new one; list candidates if continuing |
+| 1              | `/comet` only            | Automatically select the single active change and continue                                |
+| Multiple       | `/comet` only            | Print the active change list and wait for you to choose a target                          |
+
+### Step 1: read authoritative state
+
+Comet first reads the SDK Run and state file in the bound workspace (`comet-state.yaml` for new changes, `.comet.yaml` for legacy changes). New projects store changes under `docs/openspec/changes/<name>/`, while projects keeping the legacy layout use `openspec/changes/<name>/`. If the state file is missing or inconsistent with artifacts, Comet does not guess or advance the stage from file presence alone; instead, it verifies Runtime ownership and checkpoints, reports the exact gap, and guides recovery.
+
+### Step 2: determine the exact stage
+
+Using Runtime state and the state file as the source of truth, Comet matches conditions in order from top to bottom and stops at the first match (without guessing stages from file existence or silently rewriting state files):
+
+| Condition                      | Routed destination                                                                           |
+| ------------------------------ | -------------------------------------------------------------------------------------------- |
+| `archived: true` or archived   | Inform you that the change is complete                                                       |
+| `verify_result: pass`          | Enter `/comet-archive` (starting with pre-archive confirmation)                              |
+| `verify_result: fail`          | Automatically return to build for the first 3 failures; pause for your decision on the 4th   |
+| `phase: verify`                | Enter `/comet-verify` to run verification                                                    |
+| `phase: build`                 | Enter `/comet-build` for full workflows, or `/comet-hotfix` / `/comet-tweak` for presets     |
+| `phase: design`                | Enter `/comet-design` to work through the technical design                                   |
+| `phase: open`                  | Enter `/comet-open` to complete requirement specs and wait for confirmation                  |
+| No active changes              | Enter `/comet-open` to create a new change                                                   |
 
 ## State transition chain
 
-Phase advancement and state transitions are run automatically by the Agent behind the scenes; you do not need to run these commands in a terminal during day-to-day work.
+Phase advancement and state transitions are run automatically by the Agent in the background; you do not need to run these commands in a terminal during day-to-day work. Before a stage Skill exits, the Agent updates state through the phase guard or triggers the corresponding transition event on rollback.
 
 ```text
-open-complete -> design-complete -> build-complete -> verify-pass -> archived
-                                                          ^
-                                                   verify-fail (return to build)
+open-complete → design-complete → build-complete → verify-pass → archived
+                                                      ↑
+                                               verify-fail (return to build)
 ```
 
 <Accordion title="Background Agent command reference">
@@ -45,35 +91,133 @@ comet state transition <change-name> design-complete
 comet state transition <change-name> build-complete
 comet state transition <change-name> verify-pass
 comet state transition <change-name> verify-fail
+```
 
-# Resolve the next Skill after a phase updates
+</Accordion>
+
+## Auto-chaining: resolving the next command
+
+Whenever a stage completes and updates state, the Agent queries the next action in the background to decide whether to invoke the next stage Skill directly.
+
+<Accordion title="Background Agent command reference">
+
+```bash
 comet state next <change-name>
 ```
 
 </Accordion>
 
-## auto_transition setting
+Standard output format:
 
-`classic.auto_transition` lives in `.comet/config.yaml` and is snapshotted into new Classic changes as `auto_transition`.
+```text
+NEXT: auto|manual|delivery|done
+SKILL: <skill-name>     # omitted when done
+HINT: <message>         # printed for manual or delivery
+```
 
-| Value   | Behavior                                             |
-| ------- | ---------------------------------------------------- |
-| `true`  | Continue automatically when safe.                    |
-| `false` | Stop at phase boundaries and print the next command. |
+| Output           | Meaning                                                                             | Trigger condition                                                       |
+| ---------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `NEXT: auto`     | Automatically invoke the next stage Skill                                           | `auto_transition` is not `false`                                        |
+| `NEXT: manual`   | Stop automatic chaining, print a hint, and wait for you to run the next step        | `auto_transition: false`                                                |
+| `NEXT: delivery` | Archive is ready or completed; continue remote delivery and final reconciliation    | In delivery wrap-up (such as push, PR creation, and `complete-delivery`) |
+| `NEXT: done`     | The change is fully completed and archived                                          | `archived: true` and delivery wrap-up complete                          |
 
-Comet pauses at decision points and waits for your confirmation regardless of this setting.
+In default SDK mode, when the Agent calls `comet state next <change-name> --json`, the Runtime also returns structured next actions and command guidance via `agent.continuation.mode` (such as automatic advancement, manual pause, or delivery wrap-up), avoiding reliance on plain-text parsing alone.
 
-## Always-stop points
+### Stage dispatch table
 
-Comet must stop for proposal/design/task review, PRD splitting, build-mode choices, verification failure decisions, the combined archive-and-delivery confirmation, and preset upgrade decisions.
+`next` dispatches the follow-up Skill based on the completed stage and workflow profile (`full` / `hotfix` / `tweak`):
 
-## Why this matters
+| Completed `phase` | `full` workflow  | `hotfix` preset  | `tweak` preset   |
+| ----------------- | ---------------- | ---------------- | ---------------- |
+| open              | `/comet-design`  | `/comet-hotfix`  | `/comet-tweak`   |
+| design            | `/comet-build`   | —                | —                |
+| build             | `/comet-verify`  | `/comet-verify`  | `/comet-verify`  |
+| verify            | `/comet-archive` | `/comet-archive` | `/comet-archive` |
 
-The Agent does not hardcode the next Skill. It delegates to `comet state next`, so configuration and current state decide the handoff.
+Whether a change starts in the full workflow or a lightweight preset, verify and archive use the same standardized Skills.
+
+## Continuous execution and decision pauses
+
+Once `/comet` enters Classic, it starts at the detected stage and automatically chains across completed stages:
+
+```text
+/comet
+  ↓ auto-detect stage
+/comet-open ──→ /comet-design ──→ /comet-build ──→ /comet-verify ──→ /comet-archive
+```
+
+**Auto-transition only operates between automated steps.** Whenever the workflow hits a [decision pause point](/en/concepts/decision-points), Comet pauses and waits for your confirmation rather than assuming defaults or past habits. On platforms that support interactive cards, structured single- or multi-choice controls appear first; otherwise Comet falls back to numbered text options.
+
+## Configuring `auto_transition`
+
+`auto_transition` controls whether the workflow automatically enters the next stage after a phase completes. Precedence from highest to lowest:
+
+```text
+change-level comet-state.yaml (legacy .comet.yaml) > environment variable > project-level .comet/config.yaml > built-in default (true)
+```
+
+| Value             | Behavior                                                               |
+| ----------------- | ---------------------------------------------------------------------- |
+| `true` (default)  | Outputs `NEXT: auto` and automatically invokes the next stage Skill    |
+| `false`           | Outputs `NEXT: manual` and prints a hint so you can advance manually   |
+
+### When to set `false`
+
+- Your team wants a human review between every stage boundary;
+- Different people or different models handle different stages;
+- Automated tests or CI/CD pipelines need fine-grained step control.
+
+```bash
+# Temporarily disable auto-transition via environment variable
+export COMET_AUTO_TRANSITION=false
+```
+
+## Smooth preset escalation
+
+If a `hotfix` or `tweak` change grows beyond lightweight scope, Comet pauses and presents two explicit options:
+
+| Trigger                | Signal                                                                           | Handling                        |
+| ---------------------- | -------------------------------------------------------------------------------- | ------------------------------- |
+| Architecture signal    | Cross-module coordination, new capability, schema change, or public API change   | Pause on any signal             |
+| File-count threshold   | Modified file count exceeds the configured threshold                             | Pause for human evaluation      |
+
+| Option                           | Effect                                                                                                                                              |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Continue lightweight preset      | Keep the current preset and continue                                                                                                                |
+| Escalate to full `/comet-classic`| Go through escalation confirmation (`propose-escalation` / `decide-escalation` in SDK mode, or `transition preset-escalate` in legacy Compat mode), roll back to `design`, add the design doc, and continue the full workflow |
+
+Escalation is atomic: it switches the workflow type to `full`, rolls `phase` back to `design`, and resets previous build and review settings in one transaction (either all changes apply or none do), then enters `/comet-design` to complete design and reconfirm execution settings under the full workflow.
+
+## Smart recovery from breakpoints
+
+After a session interruption or context compression, call `/comet` again. Comet re-runs state detection and resumes from the breakpoint:
+
+| Breakpoint state                                                | Recovery behavior                                                                                                     |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `phase: build` with `plan-ready` (all settings selected)        | On resume, immediately uses the valid plan and confirmed settings to start implementation without re-asking settings  |
+| `phase: build` with `plan-ready` (settings missing)             | Re-enters the joint decision panel so you can select execution mode, TDD mode, and review strictness                  |
+| `phase: build` with `plan-ready` but plan file missing          | Treats the intermediate artifact as missing and regenerates the implementation plan                                   |
+| `phase: verify` with previous `verify_result: fail`             | Automatically returns to build on failures ≤ 3; pauses for your decision on the 4th consecutive failure               |
+| `phase: open` with all spec documents already present           | Verifies artifact completeness and checks whether final approval was recorded; if unapproved, presents artifacts for approval before running `guard --apply` |
+| `phase: archive`                                                | Restricts routing to `/comet-archive` to finalize the change                                                          |
+
+Recovery relies entirely on files on disk and works even when conversation history is cleared.
+
+## Behavioral boundaries and guardrails
+
+Auto-transition enforces strict rules on what the Agent must never do:
+
+| Risky assumption                          | Guardrail                                                                     |
+| ----------------------------------------- | ----------------------------------------------------------------------------- |
+| "The user will probably pick this option" | Never decide on the user's behalf; wait for an explicit answer at pause points |
+| "This change is small, no need to ask"    | Required decision points apply regardless of perceived size                   |
+| "The user chose A last time"              | Past preferences are advisory only and never replace explicit confirmation    |
+| "Earlier steps passed, so it's fine"      | Completing steps does not replace checking real test and verification evidence |
 
 ## Next steps
 
-- [Decision points](/en/concepts/decision-points)
-- [Classic configuration](/en/classic/configuration) — `auto_transition` and configuration precedence
-- [Workflow concepts](/en/concepts/workflow)
-- [comet state](/en/scripts/comet-state)
+- [Five-stage pause points and user decision points](/en/concepts/decision-points) — every decision point where auto-transition pauses
+- [Classic configuration](/en/classic/configuration) — `auto_transition` and project configuration precedence
+- [Workflow concepts](/en/concepts/workflow) — how the five stages work together
+- [Resuming interrupted work](/en/guides/resuming-workflow) — practical recovery guide after interruptions

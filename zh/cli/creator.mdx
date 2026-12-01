@@ -27,21 +27,24 @@ comet creator status weekly-report --project . --json
 comet creator next weekly-report --project . --json
 ```
 
-`--host` 指定目标 Agent 平台，可选 `codex` 或 `claude-code`。`--install-target` 指定完整应用包的导出目录，不要填成平台的普通 Skill 入口目录。
+`start <name>` 必须传入 `--goal`（自然语言工作流目标）和 `--install-target`（项目内完整应用包的导出目录，不要填成平台的普通 Skill 入口目录）。`--host` 指定目标 Agent 平台，可选 `codex` 或 `claude-code`，默认值为 `codex`。
 
 可选追加 `--eval-config <file>` 指定评测配置文件。模型 API Key 由本机或 Agent 平台环境变量提供，不会写入配置文件、应用包或评测报告。
 
 ## Agent 平台操作与用户确认回传
 
-Agent 平台调用 `comet creator dispatch weekly-report --project . --request request.json --json`，通过 JSON 请求文件向当前创作流程提交操作，你不需要手动运行这条命令。请求的操作类型和必须携带的字段如下：
+Agent 平台调用 `comet creator dispatch weekly-report --project . --request request.json --json`，通过 JSON 请求文件向当前创作流程提交操作，你不需要手动运行这条命令。请求体除公共字段 `operation`、`runId`（须与 `<name>` 一致）和可选的 `expectedRevision` 外，不同操作允许的字段如下：
 
-| 请求操作类型 | 必须携带的字段 |
+| 请求操作类型 | 允许携带的字段 |
 | --- | --- |
-| `claim`（认领动作） | 当前 Run ID、Action ID、执行器 ID、会话标识、`claimToken` 和平台能力清单。 |
-| `record-outcome`（回传结果） | 对应动作的认领令牌、输出内容和生成的文件路径。 |
-| `resolve-wait`（提交确认） | 当前 Wait ID、方案校验摘要、选项编号和用户决定。 |
+| `claim`（认领动作） | `actionId`、`attempt`、`inputHash`、`executorId`、`sessionId`、`claimToken`、`capabilities` |
+| `record-outcome`（回传结果） | `outcome`（包含对应动作的认领令牌、状态、输出内容及生成文件路径等） |
+| `resolve-wait`（提交确认） | `waitId`、`proposalHash`、`decisionId`、`choice` |
+| `mark-unknown`（标记状态不明） | `actionId`、`attempt`、`reason` |
+| `retry`（核对后重试） | `actionId`、`attempt`、`proposalHash`、`reconciliation` |
+| `cancel`（取消创作） | `reason` |
 
-Agent 平台调用前先用 `status` 获取最新的版本号和状态，不要猜测 Action 或 Wait ID。代码分析动作由 `creator-host` 执行器运行，目标平台需要具备 `skill-load`（加载 Skill）和 `handoff`（任务交接）能力。
+Agent 平台调用前先用 `status` 获取最新的 `revision` 和状态，不要猜测 Action 或 Wait ID。本地步骤由内置的 `creator-local` 执行；代码分析（`analyze`）等需 Agent 参与的步骤以 `handoff` 动作派发，认领平台需具备 `skill-load`（加载 Skill）和 `handoff`（任务交接）能力。
 
 提交用户确认时，所选决定必须在当前 Wait 声明的选项范围内。等待期间如果修改了方案、规则或依赖，旧方案的确认会失效，不能沿用到新版本。
 

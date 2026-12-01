@@ -12,7 +12,7 @@ Knowing these files helps you recover after context compression, know where to l
 ```mermaid
 flowchart TD
   subgraph open["open stage"]
-    O1[".comet.yaml state file"]
+    O1["comet-state.yaml state file<br/>(legacy .comet.yaml)"]
   end
   subgraph design["design stage"]
     D1["Formal sources<br/>proposal / design / tasks"]
@@ -56,24 +56,23 @@ flowchart TD
 
 Below, `<classic-root>` stands for the Classic OpenSpec root. New projects store it in `docs/openspec/`; projects that keep the old layout use `openspec/`. The location is set by `classic.artifact_layout`. See [project file structure](/en/guides/project-structure).
 
-## .comet.yaml: the state file for the whole workflow
+## `comet-state.yaml`: the state file for the whole workflow
 
 | Attribute | Description |
-| -------------- | ---------------------------------------------------- |
-| Location       | `<classic-root>/changes/<name>/.comet.yaml`          |
-| Created in     | open (`comet-state init`)                            |
-| Updated in     | Each stage updates its own fields                    |
-| Managed by     | Comet (written by scripts, checked by the guard)     |
+| -------------- | ------------------------------------------------------------------------------------ |
+| Location       | `<classic-root>/changes/<name>/comet-state.yaml` (`.comet.yaml` for legacy changes)  |
+| Created in     | open (`comet state init`)                                                            |
+| Updated in     | Updated automatically on phase guard pass or state transition                        |
+| Managed by     | Automatically maintained by Comet (written by scripts, checked by the guard)         |
 
-This is the only state file shared across phases. Fields are filled in progressively as the workflow advances. See [state management](/en/concepts/state-management).
+New SDK Classic changes treat the SDK Run in the user-level workspace Runtime directory as the local authoritative runtime state, while `comet-state.yaml` in the repository exposes cross-stage workflow state and stores recovery checkpoints; legacy Compat changes continue to use `.comet.yaml`. See [state management](/en/concepts/state-management).
 
 <Note>
-  The Classic workflow treats <code>.comet.yaml</code> as the authoritative record of current state.
-  <code>.comet/state-events.jsonl</code> is an append-only audit log that explains how the state
-  reached its current value. <code>.comet/run-state.json</code> and <code>trajectory.jsonl</code> hold
-  internal execution details that Comet maintains. Cross-session recovery relies mainly on{' '}
-  <code>.comet.yaml</code>, the formal documents, and the checkpoint markdown; read the event log
-  only when you need to find out why a state changed.
+  For new SDK Classic changes, local runtime state is maintained under the user-level Runtime
+  directory (<code>~/.comet/...</code>), while <code>comet-state.yaml</code> in the repository
+  records stage status and recovery checkpoints. Legacy Compat changes remain compatible with{' '}
+  <code>.comet.yaml</code>, <code>.comet/run-state.json</code>, and append-only{' '}
+  <code>.comet/state-events.jsonl</code>. Do not hand-edit internal runtime files during daily work.
 </Note>
 
 ### state-events.jsonl (state transition audit)
@@ -139,21 +138,21 @@ The plan frontmatter is the evidence verify relies on:
 ```yaml
 ---
 change: <openspec-change-name>
-design-doc: docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md
+design-doc: <classic-root>/changes/<name>/design.md  # reuses current change's design.md by default; docs/superpowers/specs/...-design.md when a standalone doc is configured
 base-ref: <git HEAD before implementation>
 ---
 ```
 
-`base-ref` is the commit SHA before implementation starts; verify uses it to recalculate the size of the change. Comet writes the plan path to `.comet.yaml`.
+`base-ref` is the commit SHA before implementation starts; verify uses it to recalculate the size of the change. Comet writes the plan path to `comet-state.yaml` (`.comet.yaml` for legacy changes).
 
-### subagent-progress.md
+### `subagent-progress.md`
 
 | Attribute | Description |
-| ----------- | --------------------------------------------------------------------------------------------------- |
-| Location    | `<classic-root>/changes/<name>/.comet/subagent-progress.md`                                         |
-| Created in  | build, only when `build_mode: subagent-driven-development`                                          |
-| Purpose     | **Sub-agent scheduling checkpoint**, the build-stage counterpart of `brainstorm-summary.md`          |
-| Managed by  | The main session                                                                                    |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Location    | Sub-agent progress file under the user-level workspace Runtime directory (legacy Compat: `<classic-root>/changes/<name>/.comet/subagent-progress.md`) |
+| Created in  | build, only when `build_mode: subagent-driven-development`                                                                     |
+| Purpose     | **Sub-agent scheduling checkpoint**, the build-stage counterpart of `brainstorm-summary.md`                                    |
+| Managed by  | Auto-generated by Runtime after the main session writes `coordination.json` via `comet state checkpoint`; sub-agents cannot edit it |
 
 It records the scheduling state of the current task:
 
@@ -165,13 +164,13 @@ It records the scheduling state of the current task:
 - The current number of review-and-fix rounds
 
 <Warning>
-  <code>subagent-progress.md</code> is rewritten for each task. Sub-agents, both implementers and
-  reviewers, <strong>cannot edit it</strong>; only the main session writes it. The implementer writes
-  code, the reviewer writes feedback, and the main session advances the checkpoint. This keeps a
-  sub-agent from marking its own task complete.
+  After each completed subtask, the main session updates <code>coordination.json</code> via{' '}
+  <code>comet state checkpoint</code>, and Runtime auto-generates and refreshes{' '}
+  <code>subagent-progress.md</code>. Background sub-agents (both implementers and reviewers){' '}
+  <strong>cannot edit it</strong>, which prevents a sub-agent from marking its own task complete.
 </Warning>
 
-### tasks.md
+### `tasks.md`
 
 | Attribute | Description |
 | ----------- | -------------------------------------------- |
@@ -179,7 +178,7 @@ It records the scheduling state of the current task:
 | Purpose     | Task completion tracking (`- [ ]` → `- [x]`) |
 | Managed by  | The main session                             |
 
-Comet has no separate checkbox file; task state lives in `tasks.md`. Use `grep -c '\- \[ \]' tasks.md` to count open items and `comet-state task-checkoff <file> <text>` to verify that a specific task is checked off.
+Comet has no separate checkbox file; task state lives in `tasks.md`. Use `grep -c '\- \[ \]' tasks.md` to count open items and `comet state task-complete <name> <task-id>` to verify and check off a completed task.
 
 In subagent mode, the implementer **cannot** check off tasks. Only the main session does so, after the task-level review that `review_mode` requires has passed. With `review_mode: off` there is no reviewer, so check-off relies on the self-test evidence.
 
@@ -194,15 +193,15 @@ In subagent mode, the implementer **cannot** check off tasks. Only the main sess
 | Purpose     | Verification evidence: the 6-item (light) or 7-item (full) results, PASS/FAIL, and reasons for accepted risks |
 | Managed by  | The Agent                                                                                                     |
 
-Comet writes the `verification_report` path to `.comet.yaml`, and the guard requires the file to exist when `verify-pass` is applied.
+Comet writes the `verification_report` path to `comet-state.yaml` (`.comet.yaml` for legacy changes), and the guard requires the file to exist when `verify-pass` is applied.
 
 ### Implementation Divergence note (optional)
 
 | Attribute | Description |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Location    | Inside the Design Doc (`docs/superpowers/specs/...-design.md`)                                                                         |
-| Trigger     | A full verify finds a contradiction between the delta spec and the Design Doc, and you choose to accept the deviation                   |
-| Purpose     | Records how the implementation differs from the design documents                                                                       |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Location    | Appended to the formal Design Doc (default current change's `design.md`, or `docs/superpowers/specs/...-design.md` when a standalone doc is configured)                             |
+| Trigger     | A full verify finds a contradiction between the delta spec and the Design Doc, and you choose to accept the deviation                                                               |
+| Purpose     | Records how the implementation differs from the design documents                                                                                                                    |
 
 When you accept the deviation, the reason and its impact go into the verification report. At archive time, the normal flow adds `archived-with` to the Design Doc.
 
@@ -220,14 +219,14 @@ Archiving creates no new files. It annotates existing artifacts and moves direct
 
 ### Archive directory
 
-The whole change directory moves to `<classic-root>/changes/archive/YYYY-MM-DD-<name>/`, including `.comet.yaml`, `.comet/handoff/`, `.comet/subagent-progress.md`, and the delta spec. After the move, `.comet.yaml` has `archived: true`.
+The whole change directory moves to `<classic-root>/changes/archive/YYYY-MM-DD-<name>/`, including the state file, process snapshots, and the delta spec. After the move, `comet-state.yaml` (`.comet.yaml` for legacy changes) has `archived: true`.
 
 ## Artifacts by purpose
 
 | Purpose | Artifacts |
 | ---------------- | ---------------------------------------------------------------------------------------- |
 | Context recovery | Formal sources, brainstorm-summary.md, optional reading views                            |
-| State recovery   | `.comet.yaml`, subagent-progress.md, brainstorm-summary.md                               |
+| State recovery   | `comet-state.yaml` (legacy `.comet.yaml`), subagent-progress.md, brainstorm-summary.md   |
 | State audit      | state-events.jsonl                                                                       |
 | Phase handoff    | Formal OpenSpec sources, confirmed proposals, actual check results                       |
 | Evidence         | Verification report, plan metadata, tasks.md completion, Implementation Divergence notes |
@@ -236,20 +235,20 @@ The whole change directory moves to `<classic-root>/changes/archive/YYYY-MM-DD-<
 ## Find the right artifact
 
 | Question | Where to look |
-| --------------------------------- | ----------------------------------------------- |
-| Current stage and execution mode  | `.comet.yaml`                                   |
-| The requirement being implemented | Formal proposal, design, tasks, and delta Specs |
-| Confirmed brainstorming decisions | `.comet/handoff/brainstorm-summary.md`          |
-| Sub-agent task progress           | `.comet/subagent-progress.md`                   |
-| Task completion                   | `tasks.md` checkboxes                           |
-| Verification result               | `docs/superpowers/reports/...-verify.md`        |
-| Whether a reading view is current | Compare it with the formal sources              |
-| Why the phase changed             | Recent `.comet/state-events.jsonl` entries      |
+| --------------------------------- | ------------------------------------------------------------------------------------ |
+| Current stage and execution mode  | `comet-state.yaml` (legacy `.comet.yaml`) or `comet status`                          |
+| The requirement being implemented | Formal proposal, design, tasks, and delta Specs                                      |
+| Confirmed brainstorming decisions | `.comet/handoff/brainstorm-summary.md`                                               |
+| Sub-agent task progress           | `subagent-progress.md` generated in the Runtime directory                            |
+| Task completion                   | `tasks.md` checkboxes                                                                |
+| Verification result               | `docs/superpowers/reports/...-verify.md`                                             |
+| Whether a reading view is current | Compare it with the formal sources                                                   |
+| Why the phase changed             | Recent `.comet/state-events.jsonl` entries (legacy Compat audit log)                 |
 
 ## Next step
 
 - [Workflow concepts](/en/concepts/workflow) — Where these artifacts fit in the five stages
-- [State management](/en/concepts/state-management) — `.comet.yaml` fields and state invariants
+- [State management](/en/concepts/state-management) — `comet-state.yaml` (legacy `.comet.yaml`) fields and state invariants
 - [Context compression](/en/concepts/context-compression) — How formal sources stay usable after compression
 - [comet handoff](/en/scripts/comet-handoff) — How the reading view is generated
 - [Resuming interrupted work](/en/guides/resuming-workflow) — Using these artifacts to resume

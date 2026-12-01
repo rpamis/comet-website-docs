@@ -100,16 +100,18 @@ For ordinary users, you **do not need to write the routing context by hand**. Af
 2. **Comet asks you when the evidence is thin.** When evidence is insufficient or conflicting, it pauses at the routing entry and waits for an explicit decision.
 3. **Routing can be traced afterwards.** If you think the route was wrong, the routing context and diagnostics record the complete basis for the decision.
 
-If you are an advanced user or a contributor and want to see the actual routing output from the backend, you can run it manually:
+<Accordion title="Terminal debugging command reference (for contributors and troubleshooting)">
+
+To inspect the routing calculation directly from the terminal, pass an intent-frame JSON through the public CLI:
 
 ```bash
-# Hand a routing-context JSON to the runtime for scoring
-node "$COMET_INTENT" route '{"schema_version":"comet.intent.v1", ...}'
-# Or read it from stdin
-node "$COMET_INTENT" route --stdin < frame.json
+# Read routing-context JSON from stdin and output the scoring result
+comet classic intent route --stdin < frame.json
 ```
 
 It returns the final `route`, the `diagnostics` (divergence diagnostics), and the complete `normalizedFrame`. Field meanings are in the `reference/intent-frame.md` shipped with the Skill.
+
+</Accordion>
 
 ## Relationship to `/comet-tweak`
 
@@ -135,26 +137,26 @@ Before the routing context, the `/comet-classic` entry relied on a block of natu
 | **Not reviewable** | No structured basis for the decision, so when routing is wrong you cannot locate which signal failed |
 | **Not recoverable** | After a session interruption, the model has to determine the task and its progress again. |
 
-The routing context turns "what the user wants" into structured data with fields, evidence, and confidence. The runtime no longer takes the agent's routing suggestion as-is; it **re-scores** to produce the final route and writes any disagreement into the diagnostics log.
+Comet structures the user request and repository state into structured intent data with **explicit fields, evidence sources, and confidence**. The runtime re-scores the final route by fixed rules rather than trusting the agent's candidate route as-is, and writes any disagreement into the diagnostics log.
 
-Since 0.4.0, this mechanism (implemented as `CometIntentFrame`) has replaced the natural-language experience rules in the Skill body, making routing results **explainable, reviewable, and recoverable**; in our benchmark tests, Comet's recoverability improved substantially as a result.
+Through this mechanism, routing decisions are **explainable, reviewable, and recoverable**.
 
 ### Intent recognition and slot extraction
 
 **Intent recognition** answers "what do you want to do": start a new change, fix an existing bug, make a lightweight adjustment, resume an in-progress change, or just ask a question. **Slot extraction** breaks your words and the repository state into structured routing signals — actions, candidate flows, risk markers — each marked with its source, for the runtime to score by fixed priority.
 
-The core inputs to the routing decision are `intent` (intent recognition) and `slots` (slot extraction), which together with the remaining fields form `CometIntentFrame` — the runtime scores this structure and returns the final route:
+The core inputs to the routing decision are `intent` (intent recognition) and `slots` (slot extraction), which together with the remaining fields form the structured intent data — the runtime scores this structure and returns the final route:
 
 ```mermaid
 flowchart LR
-    U["Your utterance<br/>utterance"] --> F["Routing context<br/>CometIntentFrame"]
+    U["Your utterance<br/>utterance"] --> F["Structured intent data<br/>intent, slots, and evidence"]
     R["Repository state<br/>active changes, etc."] --> F
     F --> I["intent<br/>high-level intent + confidence"]
     F --> S["slots<br/>routing slots"]
     F --> C["context<br/>repository context"]
     F --> E["evidence<br/>evidence fragments"]
     F --> P["proposed_route<br/>agent candidate route"]
-    I --> RT{"Runtime scoring"}
+    I --> RT{"Runtime rule scoring"}
     S --> RT
     C --> RT
     E --> RT

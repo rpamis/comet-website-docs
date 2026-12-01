@@ -72,16 +72,17 @@ echo "继续刚才的用户系统重构" | comet resume-probe . --stdin --json
 | `out_of_scope` | 用户明确不继续、当前已在流程中，或只是咨询 | 按普通会话回答，不启动 Comet 工作流 |
 | `none` | 项目里没有进行中的 Comet change | 不做恢复；如果用户要提新需求，引导其输入 `/comet` |
 
-输出遵循 `comet.resume_probe.v2`，包含 `workflow`、`skill`、`entrySource`、`reasonCode`、`candidates`、`changeName`、`phase`、`nextCommand` 和判断依据。Native 无论处于哪个阶段，都通过 `/comet-native` 恢复；`comet native next` 是内部推进指令，不能当作恢复入口。Classic 模式下顶层 CLI 同样返回 v2 格式。
+输出遵循 `comet.resume_probe.v2`，包含 `workflow`、`skill`、`entrySource`、`reasonCode`、`candidates`、`changeName`、`phase`、`nextCommand` 和判断依据。当输入指名或命中可恢复状态时，还会附带 `resume` 对象（包含原工作区路径 `projectRoot`、`kind`、待确认决策的提问与选项以及继续命令 `commandArgs` 等）；状态存在异常或需要排查时，会附带 `diagnosticCommand`。Native 无论处于哪个阶段，都通过 `/comet-native` 恢复；`comet native next` 是内部推进指令，不能当作恢复入口。Classic 模式下顶层 CLI 同样返回 v2 格式。
 
 ## 哪些情况会返回 ask_user
 
 - 新会话里只找到弱相关的变更，你还没指明要继续哪一个，即使目标唯一或选择索引有效；
-- 有多个进行中的 change，你的话没点明是哪一个；
-- 有多个进行中的 change，且本地没有有效的选择记录或指名指令；
+- 有多个进行中的 change，你的话没点明是哪一个，且本地没有有效的选择记录或指名指令；
+- 你的请求涉及提交代码，但无法判断这次提交属于活跃 change 还是无关文件（`commit-scope-ambiguous`）；
 - change 的核心状态文件缺失，或项目配置文件格式损坏；
-- 任务正停在 plan-ready 确认、验证未通过、归档审批等需要你决定的节点；
-- 你的请求和现有 change 完全无关，或只是普通咨询（此时返回 `out_of_scope`）。
+- 任务正停在 plan-ready 确认、验证未通过、归档审批等需要你决定的节点。
+
+当请求与现有 change 无关、属于普通咨询或纯提交现有文件，或者用户明确表示不继续、当前工作区已通过 `comet native select --none` 显式取消选中、`ambient_resume` 已关闭时，探针不会返回 `ask_user`，而是返回 `out_of_scope`。如果用户明确选择不恢复并希望在 Native 工作区做独立编辑，应先执行 `comet native select --none` 再修改文件。
 
 Native 模式下，工作区有未提交改动只作为恢复时的提示，不会因此阻止强模型进入 `/comet-native` 查看实际情况；Classic 模式则继续严格校验工作树归属。
 

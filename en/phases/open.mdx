@@ -3,7 +3,7 @@ title: "open Stage"
 description: "Understand how Classic open clarifies requirements, selects a workspace, and creates an OpenSpec change."
 ---
 
-The open stage turns your idea into a change you can implement: it explores the requirement, clarifies scope, produces the proposal / design / tasks documents, and initializes the Comet state. From your side it is a guided conversation: Comet asks focused questions and starts writing documents only after both sides agree on the goal.
+The open stage turns your idea into a change you can implement: it explores the requirement, clarifies scope, produces `proposal` and `tasks` (plus `design` on demand per schema dependencies), and initializes the Comet state file. From your side it is a guided conversation: Comet asks focused questions and starts writing documents only after both sides agree on the goal.
 
 <Tip>
   In normal use you only need <code>/comet</code>. When the project uses Classic, <code>/comet</code>{' '}
@@ -26,7 +26,7 @@ Every call re-reads the files on disk instead of relying on conversation history
 | ------------------------------------------------------------ | ------------------------------------------- |
 |The route is `full` and the project has no active change|Calls `/comet-open` to start a new change|
 |The route is `full`, an active change exists, and your request does not name one|Pauses and asks whether to continue the existing change or create a new one|
-|The active change has no `.comet.yaml`|Calls `/comet-open` to complete the state file|
+|An unmanaged OpenSpec directory exists (missing state file)|Not adopted automatically; explicitly name the change in `/comet` and confirm the workflow, then `/comet-open` initializes the state file|
 |Confidence is low, several changes need recovery, or the hotfix/tweak/full signals conflict|Pauses and asks you to decide|
 
 In daily use, enter `/comet` with a description of what you want. Once the project is configured for Classic, `/comet-classic` decides whether a new change is needed and moves to design when open finishes. See [automatic transition](/en/concepts/auto-transition).
@@ -61,22 +61,22 @@ flowchart TD
     S1a -->|yes| Stop1["Pause point 2: PRD split pre-check<br/>choose one of three"]
     S1a -->|no| S1sum["Produce the five-part clarification summary"]
     Stop1 --> S1sum
-    S1sum --> S2["Load openspec-new-change<br/> and derive the change name"]
-    S2 --> S2b{"Pause point 3: workspace isolation<br/>current / branch / worktree"}
-    S2b --> S3["Check entry state and document completeness"]
-    S3 --> Stop4["Pause point 4: review the three documents"]
-    Stop4 --> Exit["comet guard <name> open --apply<br/> advances to the next stage"]
+    S1sum --> S2b{"Pause point 3: workspace isolation<br/>current / branch / worktree"}
+    S2b --> S2["Load openspec-new-change<br/>create change and generate spec docs per schema"]
+    S2 --> S3["Check entry state and document completeness"]
+    S3 --> Stop4["Pause point 4: final spec review"]
+    Stop4 --> Exit["comet guard <name> open --apply --approval-hash <hash><br/>advances to the next stage"]
 ```
 
 <p align="center">
   <img
     src="/assets/open-phase-illustrations/01-idea-to-artifacts-funnel.png"
-    alt="Little Fish clarifies a vague idea and turns it into the proposal, design, and tasks documents"
+    alt="Little Fish clarifies a vague idea and turns it into proposal, design, and tasks spec documents"
     width="800"
   />
 </p>
 
-<p align="center">The open stage turns a vague idea into three OpenSpec documents you can execute</p>
+<p align="center">The open stage turns a vague idea into executable OpenSpec spec artifacts</p>
 
 ### Step 1: Explore the requirement and clarify scope
 
@@ -107,25 +107,25 @@ When your input is a **large PRD, roadmap, or complete product plan**, or the cl
 
 ### Pause point 3: Workspace isolation
 
-Before generating the spec documents and `.comet.yaml`, Comet asks you to settle the isolation mode. This decision cannot be postponed to build:
+**Before** calling `openspec-new-change` to create the change directory and state file (`comet-state.yaml`), Comet prepares the workspace and settles the isolation mode. This decision cannot be postponed to build:
 
 | Option | Mechanism |
 | ---------- | -------------------------------------------------------------------------------- |
 | `current`  | Work on the current branch and bind the current Git branch as it is |
 | `branch`   | Create a new branch in the current repository and confirm the branch name |
-| `worktree` | Create a separate worktree for parallel work (use it directly when you explicitly want to work in parallel) |
+| `worktree` | Create a separate worktree for parallel work |
 
-The choice is stored in `isolation`, and the current branch of the working directory is stored in `bound_branch`. Later phase guards block an unexpected branch switch. The hotfix and tweak presets default to `current`.
+`full`, `hotfix`, and `tweak` all follow the same workspace preparation rules: when the current workspace is clean, has no branch conflicts, and no parallel work is requested, Comet uses `current` directly; when parallel intent is explicit, it uses `worktree`; otherwise it presents all three options at once. Once selected, the choice is written to `isolation`, and the current Git branch is recorded as `bound_branch`, so later phase guards block unexpected branch switches.
 
 Requirement clarification and naming are **non-blocking**: when scope and name are clear, Comet derives the **single kebab-case English name** from the requirement (for example `refine-requirements-doc`) and shows it directly. It asks separately only when a mutually exclusive choice would change the scope or the identity of the change, or when the name conflicts with an existing change. Comet does not create proposal / design / tasks before you confirm, and it does not generate all of them at once with `openspec-propose`.
 
 ### Step 2: Create the change structure
 
-Comet loads `openspec-new-change`. The full workflow **does not load `openspec-propose`** (one-shot generation) by default, and allows it only when you explicitly ask. Comet uses the standard loop to generate proposal → design → tasks in order:
+Once the workspace is ready, Comet loads `openspec-new-change` to create the change and initializes the state file (`comet-state.yaml` for new changes, `.comet.yaml` for legacy changes). The full workflow **does not load `openspec-propose`** (one-shot generation) by default, and allows it only when you explicitly ask. The Agent uses the Comet adapter to generate the required artifacts sequentially according to the active schema's dependency closure (`proposal`, `tasks`, plus `design` and delta specs if required by the schema):
 
-1. Refresh state: `openspec status --change "<name>" --json`
-2. Fetch the instruction: `openspec instructions proposal|design|tasks --change "<name>" --json`
-3. Read `dependencies`, follow the `template` and `instruction`, apply the `context` and `rules` constraints (do not copy them into the document), and write to `resolvedOutputPath`
+1. Refresh state: `comet classic openspec --agent-json -- status --change "<name>"`
+2. Fetch the instruction: `comet classic openspec --agent-json -- instructions proposal|design|tasks --change "<name>"`
+3. Parse schema `dependencies`, follow the `template` and `instruction`, apply the `context` and `rules` constraints (do not copy them into the document), and write to `resolvedOutputPath`
 4. Verify the status after each document
 
 <Warning>
@@ -138,11 +138,11 @@ Comet loads `openspec-new-change`. The full workflow **does not load `openspec-p
 
 ### Step 3: Check entry state and document completeness
 
-After generating the documents, the Agent runs `comet state check <name> open` in the background and confirms that the three files exist and are not empty: proposal (background and scope), design (architecture decisions and choices), and tasks (the task list). If any of them is missing or empty, Comet does not continue and returns to the creation step.
+After generating the documents, the Agent runs `comet state check <name> open` in the background to verify that all required files under the active schema's dependency closure exist on disk and are non-empty: `proposal.md` (background and scope), `tasks.md` (executable task list), plus schema-required `design.md` and delta specs. If any required file is missing or empty, Comet refuses to proceed and returns to creation.
 
-### Pause point 4: Review the three documents
+### Pause point 4: Review the spec documents
 
-Comet summarizes the three documents — the background and target scope from proposal, the architecture decisions from design, and the number and key items from tasks — and asks you to **choose one option**:
+Comet summarizes the key points of the core spec documents and asks you to **choose one option**:
 
 | Option | Effect |
 | ---------------------- | ------------------------------------------ |
@@ -151,7 +151,7 @@ Comet summarizes the three documents — the background and target scope from pr
 
 ### Exit: advance to the next stage
 
-After you confirm the documents, the Agent runs `comet guard <change-name> open --apply` in the background to check exit conditions and advance state. `--apply` is required: without it, `.comet.yaml` stays at `phase: open` and the next stage's entry check fails. The full workflow advances to `phase: design`; hotfix and tweak go directly to `phase: build` and skip design.
+After you explicitly confirm the documents and scope, the Agent runs the phase guard in the background to advance state: the default SDK path runs `comet guard <change-name> open --apply --approval-hash <approvalHash>` (the legacy Compat path runs `comet guard <change-name> open --apply`). State updates only when `--apply` is passed and the approval hash passes verification. The full workflow advances to `phase: design`; hotfix and tweak go directly to `phase: build` and skip design.
 
 ---
 
@@ -160,7 +160,7 @@ After you confirm the documents, the Agent runs `comet guard <change-name> open 
 | Skill | Purpose | When it is used |
 | --------------------- | ---------------------- | -------------------------- |
 | `openspec-explore`    |Explore the problem and clarify the requirement|Step 1, starts immediately and cannot be skipped|
-| `openspec-new-change` |Create the change skeleton|Step 2, runs immediately and cannot be skipped|
+| `openspec-new-change` |Create the change skeleton|After the workspace is ready, cannot be skipped|
 
 <Warning>
 The full workflow <strong>does not load</strong> <code>openspec-propose</code> by default, because it
@@ -174,9 +174,9 @@ The tree below uses `<classic-root>` for the Classic OpenSpec root. New projects
 <Tree>
   <Tree.Folder name="<classic-root>/changes/<name>/" defaultOpen>
     <Tree.File name=".openspec.yaml" />
-    <Tree.File name=".comet.yaml" />
+    <Tree.File name="comet-state.yaml (legacy .comet.yaml)" />
     <Tree.File name="proposal.md" />
-    <Tree.File name="design.md" />
+    <Tree.File name="design.md (generated on demand per schema dependency closure)" />
     <Tree.File name="tasks.md" />
     <Tree.Folder name="specs/<capability>/">
       <Tree.File name="spec.md" />
@@ -197,8 +197,8 @@ The open stage has three pause points, numbered 2 to 4 across the ten pause poin
 | Pause point | When it appears | What you decide |
 | -------------- | --------------------------- | ---------------------- |
 |2 PRD split|The input is a large PRD or contains several independent capabilities|Split, keep as one change, or adjust the plan|
-|3 Workspace isolation|Before the documents and `.comet.yaml` are created|`current`, `branch`, or `worktree`|
-|4 Document review|After proposal / design / tasks are generated|Confirm the name, scope, and three documents, or ask for changes|
+|3 Workspace isolation|Before the documents and `comet-state.yaml` are created|`current`, `branch`, or `worktree`|
+|4 Document review|After `proposal` / `design` (on demand) / `tasks` are generated|Confirm the name, scope, and spec documents, or ask for changes|
 
 Requirement clarification and naming are **non-blocking** by default. When scope and name are clear, Comet derives a single kebab-case English name and shows it; it asks separately only when a mutually exclusive choice would change the scope or the identity of the change.
 
@@ -207,8 +207,8 @@ All pause points follow the [decision point protocol](/en/concepts/decision-poin
 ## FAQ
 
 <AccordionGroup>
-  <Accordion title="What if .comet.yaml is missing">
-Do not work around it with `/opsx:new`, which creates only the OpenSpec documents and no `.comet.yaml`, leaving the change outside the Comet state machine. Run `/comet` again; once Classic is configured, Comet completes the state through `/comet-open`.
+  <Accordion title="What if the state file (comet-state.yaml / .comet.yaml) is missing?">
+Do not work around it with `/opsx:new`, which creates only the OpenSpec documents without a state file, leaving the change outside Comet management (recovery probes also skip unmanaged directories). To bring it under management, call `/comet` in conversation, explicitly name the change, and confirm the workflow so Comet can initialize the state file.
   </Accordion>
 
 <Accordion title="What are the rules for a change name?">

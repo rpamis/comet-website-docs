@@ -10,7 +10,7 @@ description: "深入理解 Comet 如何封装本地 eval harness，harness 目�
 
 <Warning>
   本页是 Eval 源码/维护者进阶内容。普通用户不需要 clone Comet 源码、进入 `eval/` 目录或手工
-  运行 pytest。直接使用已安装的 `comet eval` 和用户级 `%USERPROFILE%\.comet\eval\\.env` /
+  运行 pytest。直接使用已安装的 `comet eval` 和用户级 `%USERPROFILE%\.comet\eval\.env` /
   `~/.comet/eval/.env` 即可。只有修改内置 harness、使用 `--project` 或复现底层任务时，才需要拉取源码。
 </Warning>
 
@@ -83,13 +83,12 @@ uv run pytest <suite>/tests/tasks/test_tasks.py [参数]
 
 `comet eval` 是单入口命令，通过 `--collect` 区分两个阶段：
 
-| 命令                            | 是否执行模型任务 | 底层差异                      | 用途                                            |
-| ------------------------------- | ---------------- | ----------------------------- | ----------------------------------------------- |
-| `comet eval <target> --collect` | 否               | 给 pytest 加 `--collect-only` | 验证 manifest、task、profile 和路径，低成本排错 |
-| `comet eval <target> --html`    | 是               | 给 pytest 加 `-v`             | 执行真实评估并生成报告                          |
+| 命令                            | 是否执行模型任务 | 底层差异                                           | 用途                                                 |
+| ------------------------------- | ---------------- | -------------------------------------------------- | ---------------------------------------------------- |
+| `comet eval <target> --collect` | 否               | 由 CLI 在本地静态采集解析，不启动 `uv` / `pytest`  | 验证入口、manifest、task、profile 和路径，低成本排错 |
+| `comet eval <target> --html`    | 是               | 启动 `uv run pytest ... -v` 并在隔离容器内执行     | 执行真实评估并生成报告                               |
 
-两者共用同一套参数构建逻辑。
-区别只有一处：collect 增加 `--collect-only`，真实运行增加 `-v`。
+`--collect` 在 CLI 进程内直接完成静态解析与任务发现，不依赖 Docker，也不会创建用户级 `.env` 模板；只有真实运行才会组装参数并调用 `uv run pytest` 执行评估。
 `--suite local|langsmith|langfuse` 用来切换套件入口。
 `--report-config`、`--html`、`--quick` 用来控制真实评估路径。
 
@@ -107,27 +106,33 @@ comet eval ./my-skill --html
 `--quick` 会固定使用 `generic-skill-smoke` 冒烟任务。
 `--skill-name` 默认从目录名推断，也可以用 `--task` 指定任务，或用 `--profile` 覆盖 profile。
 
-| 模式                            | 默认 profile                            | 默认 task             | 适合场景                                      |
-| ------------------------------- | --------------------------------------- | --------------------- | --------------------------------------------- |
-| `--skill-path`（普通运行）      | `generic`                               | 自动生成 2–4 个任务   | 评估自己的 Skill，获得与 Skill 内容相关的任务 |
-| `--skill-path --quick`          | `generic`                               | `generic-skill-smoke` | 低成本冒烟                                    |
-| `--skill-path`（显式 `--task`） | `generic`                               | 你指定的 task         | 手动指定任务时                                |
-| `--manifest`                    | manifest 自带（通常 `authoring-skill`） | `recommended`         | 评估 `/comet-any` 完整包，作发布证据          |
+| 模式                            | 默认 profile                            | 默认 task             | 适合场景                                          |
+| ------------------------------- | --------------------------------------- | --------------------- | ------------------------------------------------- |
+| `--skill-path`（普通运行）      | `generic`                               | 自动生成 2–4 个任务   | 评估自己的 Skill，获得与 Skill 内容相关的任务     |
+| `--skill-path --quick`          | `generic`                               | `generic-skill-smoke` | 低成本冒烟                                        |
+| `--skill-path`（显式 `--task`） | `generic`                               | 你指定的 task         | 手动指定任务时                                    |
+| `application.json`（SDK 应用）  | 按应用评估计划执行                      | 应用评估用例          | 评估 `/comet-any` 产出的 SDK 应用（输出 JSON）    |
+| `--manifest`                    | manifest 自带（通常 `authoring-skill`） | `recommended`         | 评估自定义 `comet/eval.yaml` 清单或旧版 Bundle    |
 
-## manifest 模式（评估 /comet-any 完整包）
+## `application.json` 与 manifest 模式
 
-`--manifest` 适合 `/comet-any` 生成物，或任何带 `comet/eval.yaml` 的 Skill 包：
+评估 `/comet-any` 产出的 SDK Skill 应用时，直接传入 `application.json`（输出结构化 JSON 结果，不使用 `--html`）：
+
+```bash
+comet eval ./weekly-report/application.json --collect
+comet eval ./weekly-report/application.json
+```
+
+在 `/comet-any` 流程中，本地产物验收是安装前的必需门禁，模型 Eval 为可选的客观质量依据，详见[评估 SDK 应用](/zh/eval/applications)。
+
+`--manifest` 则适用于自定义 `comet/eval.yaml` 清单或旧版 Bundle：
 
 ```bash
 comet eval ./generated-skill/comet/eval.yaml --collect
 comet eval ./generated-skill/comet/eval.yaml --html
 ```
 
-manifest 一般由 `/comet-any` 自动生成，而不是手写。
-它包含目标 Skill、profile、推荐任务、预期产物和交互配置。
-Engine-enabled 生成物默认使用 `authoring-skill` profile 与 `authoring-skill-smoke` quick eval。
-这条路径的结果才是发布 readiness 的有效证据。
-skill-path 的 `generic-skill-smoke` 只用于早期验证，不作为发布证据。
+`comet/eval.yaml` 包含目标 Skill、profile、推荐任务、预期产物和交互配置，旧版 Engine-enabled 生成物默认使用 `authoring-skill` profile 与 `authoring-skill-smoke` 冒烟任务。skill-path 的 `generic-skill-smoke` 只用于早期验证，不替代完整应用或完整包的评估。
 
 ### generated manifest 的 draft hash
 
@@ -157,7 +162,7 @@ Comet 不会修改原 manifest 和 Bundle。占位值只适用于仍位于 Bundl
 
 ### Experiment ID
 
-实际保存的 experiment id 格式是 `<experiment_name>_<YYYYMMDD_HHMMSS>`，例如 `comet_fix_median_20260620_143000`。experiment name 来自第一个参数化测试的 task name（`-` 转 `_`）。
+通过 `comet eval` CLI 运行时，默认生成 `comet-eval-<uuid>` 格式的实验 ID（例如 `comet-eval-a1b2c3d4`）；在源码仓库内直接运行 pytest 时，默认格式为 `<experiment_name>_<YYYYMMDD_HHMMSS>`（例如 `comet_fix_median_20260620_143000`，其中 `experiment_name` 来自第一个参数化测试的 task 名称，`-` 转为 `_`）。
 
 报告目录：
 
@@ -191,7 +196,7 @@ Comet 不会修改原 manifest 和 Bundle。占位值只适用于仍位于 Bundl
 flowchart TD
     A["注入 treatment<br/>(Skills + CLAUDE.md)"] --> B["构建隔离 Docker 环境<br/>(每个 task 的 Dockerfile)"]
     B --> Interact{"interaction.mode?"}
-    Interact -->|none / generic| C1["单轮：claude -p 跑完"]
+    Interact -->|none / generic| C1["单轮：被测 Agent CLI 跑完"]
     Interact -->|auto_user / comet、authoring| C2["多轮双 Agent 循环<br/>被测 Agent + 用户模拟 Agent"]
     C1 --> D["解析 stream-json 事件"]
     C2 --> D
@@ -217,7 +222,7 @@ flowchart TD
 
 - 模型在 **Docker 容器**里运行，和你的工作目录隔离。
 - **双 Agent 循环**（`auto_user` 模式）：被测 Agent 运行被测 Skill。每个决策点由**用户模拟 Agent**回复（批准合理方案、选择默认、推动流程前进，不拒绝、不写代码）。被测 Agent 通过 `--resume` 继续同一会话，最多进行 `max_turns` 次外层往返（comet-workflow 常用 12 次，authoring-skill 常用 8 次），命中"完成"则提前结束。这里的 `max_turns` 不是被测 Agent 的内部消息数或工具调用数。该机制的目标是让多阶段工作流可以自动跑完整条链。完整循环和决策点检测见[评分指标与双 Agent 评测](/zh/eval/scoring)。
-- **rubric 评分**在校验器之后跑，把结果作为 `[RUBRIC]` 信息性检查追加（comet-workflow rubric 永不产生硬失败。generic/authoring 对特定缺失项产生硬失败）。
+- **rubric 评分**在校验器之后跑，把结果作为 `[RUBRIC]` 信息性检查追加；但工作流契约仍会触发硬失败（例如 `comet-workflow` 在非 `CONTROL` 条件下缺少必需的 Skill 调用证据时，以及 `generic` / `authoring-skill` 在特定必需项缺失时均会产生硬失败）。
 - 真正的**通过/失败**由任务校验器（expected artifacts 存在 + test_scripts 通过）决定，rubric 分和 pass@k 是诊断信息。
 
 ## 报告输出配置
@@ -253,11 +258,17 @@ flowchart TD
 
 | 变量                                                                                                    | 作用                                                                                                                                   |
 | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`                                                            | **必需**，两者都没有时 suite 跳过                                                                                                      |
+| `BENCH_EVAL_AGENT` / `BENCH_API_KEY` / `BENCH_BASE_URL` / `BENCH_MODEL`                                 | 主任务通用配置：选择评测 Agent（默认 `claude-code`，支持 `codex`、`qoder`、`codebuddy` 及自定义适配器）与模型端点                     |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`                                                            | 使用 `claude-code` 时必需（其他 Agent 使用对应凭据；缺少所选 Agent 凭据时 suite 跳过）                                                 |
+| `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL`                                                   | 使用 `codex` 时的凭据、Responses API 端点与模型配置                                                                                    |
+| `QODER_PERSONAL_ACCESS_TOKEN` / `QODER_MODEL`                                                           | 使用 `qoder` 时的 PAT 认证与模型配置                                                                                                   |
+| `CODEBUDDY_API_KEY` / `CODEBUDDY_AUTH_TOKEN` / `CODEBUDDY_BASE_URL` / `CODEBUDDY_MODEL`                 | 使用 `codebuddy` 时的认证、端点与模型配置                                                                                              |
 | `BENCH_CC_MODEL`                                                                                        | 覆盖 Claude 模型                                                                                                                       |
 | `BENCH_CC_VERSION`                                                                                      | Docker 镜像里的 Claude Code 版本（默认 `latest`）                                                                                      |
+| `COMET_EVAL_BUILD_TIMEOUT_SECONDS`                                                                      | Docker 镜像构建超时时间（秒）；设为 `0` 表示不限时                                                                                     |
 | `BENCH_SIMULATOR_PROMPT_FILE`                                                                           | 自定义用户模拟器提示词文件（默认 `eval/simulator-instruction.md`，相对路径从 `eval/` 解析）。`--simulator-prompt` 命令行参数优先级更高 |
 | `BENCH_LLM_JUDGE=1`                                                                                     | 启用可选的 LLM-as-judge 覆盖评分                                                                                                       |
+| `BENCH_JUDGE_AGENT` / `BENCH_JUDGE_MODEL` / `BENCH_JUDGE_API_KEY` / `BENCH_JUDGE_AUTH_TOKEN` / `BENCH_JUDGE_BASE_URL` | 配置独立裁判 Agent、模型与凭据（启用 `BENCH_LLM_JUDGE=1` 时 `BENCH_JUDGE_MODEL` 必填）                                    |
 | `COMET_EVAL_REPORT_CONFIG`                                                                              | 报告输出配置路径                                                                                                                       |
 | `BENCH_SUITE_ROOT` / `BENCH_TASKS_DIR` / `BENCH_TREATMENTS_DIR` / `BENCH_SKILLS_DIR` / `BENCH_LOGS_DIR` | 路径覆盖                                                                                                                               |
 | `BENCH_TEST_CONTEXT` / `BENCH_TEST_RESULTS`                                                             | 覆盖 host↔Docker 传输文件名                                                                                                            |
@@ -284,7 +295,7 @@ Langfuse suite 需要 `LANGFUSE_PUBLIC_KEY` 和 `LANGFUSE_SECRET_KEY`。
 | `CLAUDE_CODE_SUBAGENT_MODEL`                                                                        | 子 agent 模型             |
 
 这些变量在自动生成的用户级 `.env` 模板里都有占位项。普通用户编辑
-`%USERPROFILE%\.comet\eval\\.env` / `~/.comet/eval/.env` 即可。源码维护者使用
+`%USERPROFILE%\.comet\eval\.env` / `~/.comet/eval/.env` 即可。源码维护者使用
 `--project` 时，才需要在对应源码 checkout 中调试 harness 的 `eval/.env`。
 
 ### 自定义用户模拟器提示词

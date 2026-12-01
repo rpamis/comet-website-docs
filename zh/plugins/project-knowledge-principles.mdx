@@ -14,7 +14,7 @@ Project Knowledge 使用两类输入建立项目理解：一类是 manifest、�
 | 组件                             | 职责                                               |
 | -------------------------------- | -------------------------------------------------- |
 | Corpus（项目语料）               | 定义可以拆分、索引和检索的 Markdown 来源集合       |
-| Project Model Builder            | 从确定性项目信息中生成目录结构、事实和依赖记录     |
+| Project Model Builder            | 从可直接核对的项目结构信息中生成目录结构、事实和依赖记录 |
 | Project Policy Learner           | 从已接受决策、验证结果和故障处理记录中提炼项目策略 |
 | Project Knowledge Record         | 保存正文、作用域、来源、验证方式、关系和生命周期   |
 | Project Knowledge Provider       | 提供 Local 或 Remote 的统一保存与查询接口          |
@@ -29,7 +29,7 @@ flowchart TD
   M --> E["3. 接收任务执行事件"]
   E --> L["4. 提炼可复用的 Model 或 Policy"]
   L --> P["5. 写入 Project Knowledge Provider"]
-  P --> Q["6. 核对来源状态并检索"]
+  P --> Q["6. 核对记录状态并检索"]
   Q --> D["7. 匹配任务并提供上下文"]
   D --> F["8. 记录实际应用结果"]
   F -. 继续校准 .-> E
@@ -64,7 +64,7 @@ knowledge:
       - architecture/**/decisions-*.md
 ```
 
-`include` 使用相对项目根目录的 glob。系统会将文档拆分为带路径和 section（章节）信息的来源单元，供检索和来源状态检查使用。
+`include` 使用相对项目根目录的 glob。系统会将文档拆分为带路径和 section（章节）信息的来源单元，供检索和来源路径核对使用。
 
 默认语料范围只包含 Comet 可以明确识别的来源。目标平台支持的 Rule 文件或规则目录由平台管理；需要将其中的 Markdown 同时作为知识语料时，请通过 `include` 明确加入。
 
@@ -74,7 +74,7 @@ knowledge:
 
 ### Project Model Builder
 
-项目首次使用时，Project Model Builder 从 manifest、配置、目录结构、有限源码关系和自定义 Markdown 中建立基础项目模型。后续 `repository.changed`、`verification.completed` 和 `change.archived` 事件会更新这些记录。
+项目首次使用时，Project Model Builder 从 manifest、配置、目录结构、有限源码关系和自定义 Markdown 中建立基础项目模型。后续仓库变更（`repository.changed`）、验证完成（`verification.completed`）和变更归档（`change.archived`）事件会更新这些记录。
 
 Project Model 只保存可以确定提取的结构信息：
 
@@ -82,7 +82,7 @@ Project Model 只保存可以确定提取的结构信息：
 - `fact`：可以从当前项目核对的事实；
 - `dependency`：模块、包和组件关系。
 
-确定性提取的 Project Model 可以直接进入 `proven`（已确认）状态，并保留来源供任务使用前复核。它由结构化知识记录组成，不生成目录式或章节式的完整项目 Wiki。
+按固定规则提取的 Project Model 可以直接进入 `proven`（已确认）状态，并保留来源路径供任务使用前核对。它由结构化知识记录组成，不生成目录式或章节式的完整项目 Wiki。
 
 ### Project Policy Learner
 
@@ -96,7 +96,7 @@ Project Policy Learner 在任务执行过程中提取与更新工程经验：
 | Change 已归档            | 最终 decision、pattern、procedure 和废弃项       |
 | Context outcome          | 强化、改写或替代 `trial` Policy                  |
 
-需要归纳总结的经验默认交给当前 Agent 评审，使用方式见[项目知识](/zh/plugins/project-rules#从执行结果中提取项目策略)。新提炼的策略先进入 `trial`（试用）状态，成功帮助后续任务后再晋升为 `proven`；刷新来源不会代替实际应用验证。
+需要归纳总结的经验默认交给当前 Agent 评审，使用方式见[项目知识](/zh/plugins/project-rules#管理与排查入口)。新提炼的策略先进入 `trial`（试用）状态，成功帮助后续任务后再晋升为 `proven`；刷新来源不会代替实际应用验证。
 
 ## Record：可追溯知识单元
 
@@ -110,7 +110,7 @@ Project Knowledge Record（项目知识记录）至少包含以下信息：
 | applicable paths / operations / phases | 限定适用路径、操作和阶段                       |
 | conclusions                            | 保存可以核对的结构化结论                       |
 | relations                              | 描述 contains、depends-on、consumes 等有限关系 |
-| sources 与 source versions             | 指向项目相对路径、anchor（位置锚点）和来源版本 |
+| `sources` 与 `sourcePaths`             | 指向项目相对来源路径与 anchor（位置锚点）      |
 | verification                           | 连接实际项目命令和预期结果                     |
 | authority                              | 区分 automatic、user 和 repository             |
 | lifecycle                              | 表示 `trial / proven / enforced / superseded`  |
@@ -137,7 +137,7 @@ Policy Compiler（策略编译器）根据内容能否由程序自动判定，�
 - 精确路径、命令、错误码和标识符适合强字符串匹配；
 - 中文描述、章节标题和工程语义适合全文检索；
 - 模块职责和跨文件影响适合结构过滤与有限关系扩展；
-- 当前分支变化和来源失效需要现场核对。
+- 当前分支变化和关联文件变动需要现场核对。
 
 Local Provider 将这些通道组合为一条有限检索链：
 
@@ -146,23 +146,23 @@ project / path / operation / phase / type / state 过滤
   → FTS section 候选
   → 受范围限制的 ripgrep 精确匹配与变化文件补充
   → 受控关系扩展
-  → 来源状态与 application feedback 排序
+  → 记录状态与 application feedback 排序
 ```
 
 SQLite FTS5 提供 section 级全文索引和排序；在 Markdown 语料中保留受范围限制的 ripgrep 精确匹配、变化文件补充和故障回退能力。SQLite 索引损坏、锁冲突或 FTS 不可用时，系统可以重建索引，或在限定范围内直接搜索 Markdown。
 
 混合检索同时覆盖语义召回和精确匹配两条路径，减少大范围的搜索，并提高完整修改范围的覆盖率。
 
-## 来源有效性检查
+## 来源核对与记录失效边界
 
-记录进入上下文前，系统会核对 project-relative source（项目相对来源）、anchor、digest（内容摘要）或版本：
+记录进入上下文前，系统核对记录的生命周期状态与验证入口，不再因源文件修改或缺失自动淘汰记录：
 
-1. 来源存在且内容一致时，记录继续参与检索；
-2. 来源发生变化时，旧记录停止作为当前结论使用；
-3. 来源删除、selector 失效或验证命令消失时，记录进入 `superseded`；
-4. 新证据形成新版本，并保留与旧版本的替代关系。
+1. 源文件发生修改或跨 worktree 切换导致部分路径缺失时，已保存的项目知识仍保持可用，不会自动标记为 `superseded`；
+2. Agent 展开记录时，会同时看到记录引用的项目相对路径（`sources` / `sourcePaths`）以及当前工作区缺失文件的提示，便于结合当前代码现场核对；
+3. 只有记录被显式纠正或废弃进入 `superseded`，或 `enforced` 策略绑定的验证命令已不存在时，系统才会停止提供该记录；
+4. 通过管理入口或后续复验形成新结论时，会生成新版本并保留与旧版本的替代关系。
 
-来源检查将项目知识绑定到当前仓库状态，降低过时结论进入任务的风险。
+这种设计避免了日常改代码或切分支时反复令有效经验失效，同时把核对依据透明展示给 Agent。
 
 ## Context Director：任务上下文控制
 
@@ -193,7 +193,7 @@ Local Provider 使用稳定 repository identity（仓库身份）区分项目：
 
 - 主工作区与同一仓库的 linked worktree 共享规范化 Record；
 - 文档 section 和全文索引按 workspace 隔离；
-- 分支或 worktree 中的文件变化只影响对应 workspace 的来源快照；
+- 跨分支或 worktree 检索时，已保存的规范化 Record 不会因某工作区文件差异自动失效；展开时会结合当前 workspace 标出缺失的引用路径；
 - 不同仓库相互隔离。
 
 这样，同一仓库可以复用稳定的项目知识，检索结果也始终与当前工作区文件保持一致。
@@ -229,21 +229,21 @@ knowledge:
 
 ## 与 Rule、Hook 和工程检查的执行边界
 
-| 层                         | 进入模型上下文的方式          | 确定性执行能力                          | 典型内容                         |
+| 层                         | 进入模型上下文的方式          | 自动执行与校验能力                      | 典型内容                         |
 | -------------------------- | ----------------------------- | --------------------------------------- | -------------------------------- |
 | Project Model / Policy     | 按任务完整提供或进入 Manifest | 绑定验证的 Policy 可以标记为 `enforced` | 架构、依赖、决策、流程、故障解法 |
 | 平台 Rule 文件或规则目录   | 由平台按作用域加载            | 依赖 Agent 解释与遵循                   | 团队指令和行为要求               |
 | Hook / Guard               | 作为运行时事件或命令执行      | 可以观察、阻断或调整流程                | 权限、安全、工作流边界           |
 | linter / test / build / CI | 提供诊断或验证结果            | 使用退出码和项目规则判断结果            | 可自动判断的工程约束             |
 
-你可以继续通过目标平台支持的 Rule 文件编写项目约束，平台仍负责加载。Codex 的 `AGENTS.md`、Claude Code 的 `CLAUDE.md` 和 Cursor 的 `.cursor/rules` 都只是具体示例。Comet 复用这些 Rule 和项目现有检查；项目知识保存每条约束的依据、适用路径和验证命令，确定性判断仍由对应执行器完成。
+你可以继续通过目标平台支持的 Rule 文件编写项目约束，平台仍负责加载。Codex 的 `AGENTS.md`、Claude Code 的 `CLAUDE.md` 和 Cursor 的 `.cursor/rules` 都只是具体示例。Comet 复用这些 Rule 和项目现有检查；项目知识保存每条约束的依据、适用路径和验证命令，具体的自动校验仍由对应执行器完成。
 
 ## 失败行为
 
 | 失败位置       | 产品行为                                            |
 | -------------- | --------------------------------------------------- |
 | 查询或检索     | 当前任务继续，不提供失败内容                        |
-| 来源不可读     | 停止使用相关记录并报告诊断                          |
+| 关联源文件缺失或不可读 | 保留记录继续可用，展开时标出缺失路径供 Agent 结合当前代码核对（仅 `superseded` 或 `enforced` 验证命令不存在时停止提供） |
 | FTS 索引损坏   | 重建索引或使用有限 ripgrep                          |
 | 后台学习       | 保留 Journal，允许稍后重放                          |
 | 纠正或废弃     | 返回实际错误并保持原状态                            |

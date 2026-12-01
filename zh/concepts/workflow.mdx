@@ -12,7 +12,7 @@ Classic 将 OpenSpec 与 Superpowers 串联在同一条支持中断恢复的工�
 - Superpowers 负责脑暴探索、架构设计、计划拆解、编码实现和功能验收
 - Comet 则负责严格把控各阶段准入准出标准，并保存交接上下文
 
-每个阶段的专用 Skill 在运行时都会重新扫描当前活跃的 change、`.comet.yaml` 状态机以及磁盘文件，因此即便对话因网络或 Token 上限中断，Agent 也能判断任务停留在哪一步并从该阶段恢复。
+每个阶段的专用 Skill 在运行时都会重新扫描当前活跃的 change、状态文件（新 change 为 `comet-state.yaml`，历史 change 为 `.comet.yaml`）以及磁盘文件，因此即便对话因网络或 Token 上限中断，Agent 也能判断任务停留在哪一步并从该阶段恢复。
 
 **Classic 主要面向 Fable 5、GPT-5.6 以下梯队的模型，或私有化部署 20B/30B 小模型**。
 这类模型通常更依赖清晰的 Spec 规格、架构方案、执行步骤、TDD 测试驱动与代码审查机制。Comet 的基线评测表明，明确的阶段要求有助于减少模型偏离需求范围或遗漏步骤的情况。
@@ -28,7 +28,7 @@ Classic 将 OpenSpec 与 Superpowers 串联在同一条支持中断恢复的工�
 | 推荐模型   | Fable 5、GPT-5.6 以下，需要更明确步骤指导与流程约束的模型                  |
 | 推进链路   | open → design → build → verify → archive                                   |
 | 人工参与点 | 仅在关键决策点需要你确认：需求确认、方案选择、执行模式、验收未通过、最终归档确认 |
-| 恢复机制   | 重新输入 `/comet` 即可；系统基于 OpenSpec 产物、`.comet.yaml` 与运行记录自动恢复 |
+| 恢复机制   | 重新输入 `/comet` 即可；系统基于 OpenSpec 产物、状态文件（`comet-state.yaml` / `.comet.yaml`）与运行记录自动恢复 |
 | 轻量预设   | `/comet-hotfix` 用于快速修 Bug，`/comet-tweak` 用于轻量调整，两者均跳过 design |
 | 进阶机制   | 产物交接、路由算法、归档机制等，排查问题时再查阅文末“机制细节与对应页面” |
 
@@ -76,32 +76,33 @@ Comet 会引导 Agent 与你展开针对性沟通，在彻底理清需求后，�
 - 停顿点 3 供你选择工作区隔离方式：`current`（当前分支）、`branch`（新建 Git 分支）或 `worktree`（独立的 Git worktree，适合并行任务）；
 - 停顿点 4 供你审核产物：确认 change 的命名、影响范围以及 proposal/design/tasks 文档是否符合预期。
 
-所有产物均规范保存在 `<classic-root>/changes/<name>/` 目录下，包含 `.comet.yaml`、`proposal.md`、`design.md`、`tasks.md`，若涉及业务能力变更还会包含增量 Spec（`specs/<capability>/spec.md`）。
+所有产物均保存在 `<classic-root>/changes/<name>/` 目录下，包含状态文件（新 change 为 `comet-state.yaml`，历史 change 为 `.comet.yaml`）、`proposal.md`、`tasks.md`，按需包含 `design.md` 及增量 Spec（`specs/<capability>/spec.md`）。
 为保证交付质量，系统禁止未经推敲的一键式生成，也不会跳过必要的方案讨论。
 关于 open 阶段的详细规范，请参考 [open 阶段](/zh/phases/open)。
 
 <Warning>
-  创建变更请务必使用 `/comet-open` 或统一的 `/comet` 入口。若直接调用外部原生命令（如 `/opsx:new`），只会生成孤立的 OpenSpec 模板文件而不会创建 `.comet.yaml` 状态机，导致任务脱离 Comet 的管理边界。
+  创建变更请务必使用 `/comet-open` 或统一的 `/comet` 入口。若直接调用外部原生命令（如 `/opsx:new`），只会生成孤立的 OpenSpec 模板文件而不会创建 `comet-state.yaml`（历史 change 为 `.comet.yaml`）状态文件，导致任务脱离 Comet 的管理边界。
 </Warning>
 
 ### 3. design 阶段：深入推敲技术方案（仅限 full 流程）
 
 open 阶段达标后，流程会自动衔接至 `/comet-design`。
-Comet 会自动将上一阶段得出的结论打包成结构化的交接材料（禁止 Agent 随意手写模糊摘要），并开始头脑风暴，结合实际代码上下文与你深入探讨技术选型、架构风险与验证测试策略。
-在停顿点 5 中，你需要对敲定的技术方案进行最终确认；确认后系统会生成正式的 Design Doc（`docs/superpowers/specs/...-design.md`），守卫检查通过后才可解锁进入 build 阶段。
+Comet 会直接读取上一阶段的 OpenSpec 正式文档并结合现有代码，通过头脑风暴与你讨论技术选型、架构风险与验证策略；提交设计提案时再由 Runtime 生成可追溯的交接记录。
+在停顿点 5 中，你需要对敲定的技术方案进行最终确认；确认技术方案后，系统会完善唯一的正式 Design Doc（默认写入当前 change 的 `design.md`；项目要求独立文档时写入 `docs/superpowers/specs/...-design.md`），校验通过后进入 build 阶段。
 设计阶段的详细指引请参考 [design 阶段](/zh/phases/design)。
 
 ### 4. build 阶段：拆解实施计划并逐步实现
 
-`/comet-build` 会调用专门的子 Agent 起草实施计划。此时停顿点 6（build 联合决策）会提示你进行一次关键确认：是立刻由当前模型执行、还是暂停会话切换到能力更强的高阶模型继续，并同时选定执行模式、TDD 测试策略与审查严格度。
+进入 `/comet-build` 后，系统先在写计划前与你确认缺失或需更改的执行方式（含 `autonomous`）、TDD 策略与审查严格度（停顿点 6），再起草实施计划；计划完成后默认继续执行，若你需要切换模型可要求在计划完成后暂停（`plan-ready`）。
 
 随后，系统会按照你选定的模式逐项编写代码：
 
-- `subagent-driven-development`：主会话专注全局调度，后台启动独立的只读子 Agent 逐项编写代码；根据预设的 `review_mode` 派发审查与修复，各项测试通过后，主会话在 `tasks.md` 中勾选并提交代码；
+- `subagent-driven-development`：主会话负责协调和验收，后台派发独立的实现子 Agent 逐项编写代码并自测；按 `review_mode` 派发独立的只读审查 Agent，通过后由主会话核验并在 `tasks.md` 中勾选；
 - `executing-plans`：由主会话直接按顺序编写代码的轻量化路径；
+- `autonomous`：按已确认的计划与配置自主推进完整实现与审查；
 - 若在执行过程中遭遇测试失败或构建报错，系统会强制启动规范排错机制，先定位问题根因再行修改。
 
-如果在编写代码的过程中发现需要新增的任务项已经超过了初始 `tasks.md` 的一半（停顿点 7），系统会主动暂停，询问你是将新需求拆分成全新的 change，还是扩充进当前变更中。
+如果编码中发现需求实质扩大、涉及公开行为或验收标准变化、或出现可独立交付的新功能（停顿点 7），系统会暂停并询问你是拆分为新 change，还是扩展当前变更的范围（单纯拆细任务或增加条数不会触发暂停）。
 各种执行模式的详细对比与调试规范，请参考 [build 阶段](/zh/phases/build)。
 
 ### 5. verify 阶段：全面核验实现质量与 Spec 吻合度
@@ -125,14 +126,14 @@ Comet 会自动将上一阶段得出的结论打包成结构化的交接材料�
 
 | 阶段    | 核心负责方   | 主要目标                   | 产出物                                                               |
 | ------- | ------------ | -------------------------- | -------------------------------------------------------------------- |
-| open    | OpenSpec     | 将原始想法转化为标准需求文档 | `proposal.md`、`design.md`、`tasks.md`、增量 spec                     |
-| design  | Superpowers  | 深入推敲技术方案并敲定细节 | Design Doc（`docs/superpowers/specs/...-design.md`）、标准交接包      |
+| open    | OpenSpec     | 将原始想法转化为标准需求文档 | `proposal.md`、`tasks.md`、按需生成的 `design.md`、增量 Spec                     |
+| design  | Superpowers  | 深入推敲技术方案并敲定细节 | 正式 Design Doc（默认当前 change 的 `design.md`，或独立 `docs/superpowers/specs/...-design.md`）、可追溯交接记录 |
 | build   | Superpowers  | 制定执行计划并逐项编码实现 | 实施计划、业务代码修改、`tasks.md` 逐项勾选                          |
-| verify  | 双方协同     | 验证代码是否契合需求   | 结构化验证报告；`branch_status` 保持 `pending`                       |
+| verify  | 双方协同     | 验证代码是否契合需求   | 结构化验证报告（分支推送与 PR 留到 archive 阶段处理）                |
 | archive | OpenSpec     | 合并增量 Spec 并正式归档   | 规范归档目录 `changes/archive/YYYY-MM-DD-<name>/`、设计文档与计划的归档标记 |
 
 <Note>
-  **Hook 写入放行机制**：在默认情况下，项目源码目录的写入受 Classic 阶段守卫的严格管控。如果你希望业务代码目录在任意阶段都能随时编辑，可以在 `.comet/config.yaml` 中配置 `hook.allow_paths`。详细说明请参考 [Classic 配置 — Hook 写入放行](/zh/classic/configuration#hook-写入放行)。
+  **Hook 写入放行机制**：在默认情况下，项目源码目录的写入受 Classic 阶段守卫的严格管控。如果你希望业务代码目录在任意阶段都能随时编辑，可以在 `.comet/config.yaml` 中配置 `hook.allow_paths`。详细说明请参考 [Classic 配置 — Hook 写入放行策略](/zh/classic/configuration#hook-写入放行策略)。
 </Note>
 
 ## 机制细节与对应页面
@@ -155,7 +156,7 @@ Classic 流程中涉及的上下文交接、Spec 管理、路由决策、代码�
 `/comet-tweak` 适用于修改配置、优化文档或 Prompt，以及由小规模增量 Spec 驱动的中轻量调整。
 关于两者的详细适用条件，请参考 [hotfix 预设](/zh/presets/hotfix) 与 [tweak 预设](/zh/presets/tweak)。
 
-如果在执行轻量预设时发现改动超出预期，例如涉及新业务接口、数据库架构调整或深层重构，系统会在停顿点 10 主动暂停，询问你是否继续预设，或者通过合法通道 `preset-escalate` 平滑升级到完整的五阶段流程中。
+如果在执行轻量预设时发现改动超出预期，例如涉及新业务接口、数据库架构调整或深层重构，系统会在停顿点 10 主动暂停，询问你是否继续预设，或者通过升级确认流程（SDK 路径为 `propose-escalation` / `decide-escalation`，旧 Compat 路径为 `preset-escalate`）平滑升级到完整的五阶段流程中。
 关于中途升级与回退的具体操作，请参考 [中途修改 Spec 或回退工作流](/zh/guides/mid-workflow-changes)。
 
 ## 下一步
@@ -163,5 +164,5 @@ Classic 流程中涉及的上下文交接、Spec 管理、路由决策、代码�
 - [五阶段停顿点和用户选择点](/zh/concepts/decision-points) — 掌握所有需要人工确认的决策时刻
 - [恢复中断的工作](/zh/guides/resuming-workflow) — 遭遇中断、长上下文压缩或更换开发机时的恢复指南
 - [大型 PRD 拆分](/zh/guides/prd-splitting) — 将大型业务需求拆解为可独立交付的子任务
-- [状态管理](/zh/concepts/state-management) — 深入理解 `.comet.yaml` 状态机字段与核心守卫逻辑
+- [状态管理](/zh/concepts/state-management) — 深入理解 `comet-state.yaml`（历史 `.comet.yaml`）状态机字段与核心守卫逻辑
 - [comet skill](/zh/cli/skill) — 了解如何安装、查看与调试项目本地的各类工作流 Skill

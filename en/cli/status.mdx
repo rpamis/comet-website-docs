@@ -12,12 +12,23 @@ Run `comet status` when you take over a project or are unsure what to run next. 
 
 ```bash
 comet status
+comet status --include-history
+comet status --json
 ```
+
+Common options:
+
+| Option | Description |
+| --- | --- |
+| `--include-history` | Include completed historical Native changes within the current workspace discovery scope |
+| `--json` | Output structured JSON status for scripts or the Dashboard |
 
 A project with no active changes prints:
 
 ```text
 Default Entry: native -> /comet-native [project-config]
+
+Discovery: current worktree (/path/to/your-project)
 
 Native Changes:
 
@@ -35,7 +46,8 @@ Unmanaged OpenSpec Changes:
 Read the output in this order:
 
 - `Default Entry`: The workflow used by default for `/comet`. In this example, the default is Native, the entry is `/comet-native`, and the value comes from the project configuration.
-- `Native Changes`: Native changes in the project.
+- `Discovery`: The workspace discovery scope and project root path scanned by this query.
+- `Native Changes`: Active Native changes in the project (also includes completed historical Native changes when `--include-history` is passed).
 - `Classic Changes`: Changes managed by Comet through the Classic workflow.
 - `Unmanaged OpenSpec Changes`: Plain OpenSpec changes. They are not managed by the Comet state machine and use OpenSpec commands.
 - `No active changes.`: No change is currently in progress in that category. It does not mean Comet is missing or that the project is unhealthy.
@@ -87,11 +99,19 @@ Use JSON when a script or Dashboard needs to consume the status:
 comet status --json
 ```
 
-The root status groups changes by workflow and uses a shared schema:
+The root status groups discovery scope, application runs, and workflows under a shared schema:
 
 ```json
 {
   "schema": "comet.status.v2",
+  "discovery": {
+    "projectRoot": "/path/to/your-project",
+    "scope": "current-worktree",
+    "applications": "current-selection"
+  },
+  "applications": {
+    "changes": []
+  },
   "defaultEntry": {
     "workflow": "native",
     "skill": "comet-native",
@@ -106,19 +126,31 @@ The root status groups changes by workflow and uses a shared schema:
 }
 ```
 
-`changes` is the combined list of Classic and plain OpenSpec changes for scripts that need one list. Native changes remain under `workflows.native.changes`.
+- `discovery`: Records the matched project root, workspace discovery scope (`current-worktree`), and application Run lookup scope (`current-selection`).
+- `applications`: Status list for standalone workflow application Runs selected in the current workspace (`changes` is empty when none is selected).
+- `changes`: Combined list of Classic and plain OpenSpec changes for scripts that need one list. Native changes remain under `workflows.native.changes`.
 
-The Native detail command returns JSON with loop progress, acceptance results, Runtime checks, and the `continuation` directive:
+The Native detail command (`comet native status <change-name> --details --json`) returns `comet.native.sdk-status.v1` for newly created SDK changes, including `runtimeFormat`, acceptance progress, verification result, underlying `run` state and history summary, and the `continuation` directive (legacy Compat changes still return `schema: "comet.native.v4"`):
 
 ```json
 {
-  "schema": "comet.native.v4",
+  "schema": "comet.native.sdk-status.v1",
+  "runtimeFormat": "sdk",
   "name": "avatar-upload",
-  "status": "verify",
   "phase": "verify",
-  "loop": { "stage": "verify", "iteration": 1, "attempt": 2 },
-  "acceptance": { "passed": 3, "failed": 0, "blocked": 0, "pending": 0 },
-  "continuation": { "action": "dispatch-verifier" }
+  "status": "verifying",
+  "acceptance": { "total": 3, "passed": 3, "failed": 0, "blocked": 0, "pending": 0 },
+  "verificationResult": "pending",
+  "run": {
+    "id": "native-avatar-upload-20261115",
+    "revision": 6,
+    "status": "waiting",
+    "history": {
+      "settledLimit": 20,
+      "actions": { "total": 4, "omitted": 0, "truncated": false }
+    }
+  },
+  "continuation": { "mode": "advance", "commandArgs": ["comet", "native", "next", "avatar-upload"] }
 }
 ```
 
@@ -134,7 +166,7 @@ Select a Native change in the current workspace:
 comet native select <change-name>
 ```
 
-In 0.5.5, run `comet native select --none` to make unrelated edits beside a pending Shape. The original change and approvals are preserved, and the resume probe respects the explicit lack of selection. Workflow materials remain protected. Run `comet native select <change-name>` again to continue the original change.
+Run `comet native select --none` to make unrelated edits beside a pending Shape. The original change and approvals are preserved, and the resume probe respects the explicit lack of selection. Workflow materials remain protected. Run `comet native select <change-name>` again to continue the original change.
 
 Branch or worktree mismatches, ambiguous targets, unsynced code, and active/archive layout conflicts return `await-user` or `blocked` instead of guessing another change.
 

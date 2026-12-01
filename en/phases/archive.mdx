@@ -17,31 +17,25 @@ Archive merges a verified change into the main OpenSpec specs, annotates its art
 
 - `phase: archive`
 - `verify_result: pass`
-- `branch_status: pending`
+- Archive delivery wrap-up is not yet complete (legacy Compat path requires `branch_status: pending`)
 - If the coordination root is a Git worktree, the current branch matches the change's `bound_branch`
 
-Verify records verification evidence only. `branch_status` remains `pending` until archive delivery is handled according to the confirmed choice in this phase.
+Verify records verification evidence only. Git commits, pushes, and PR delivery are all handled in Archive after your approval.
 
 ## Flow
 
 ```mermaid
 flowchart TD
-    Entry["Validate entry state"] --> Confirm["Final archive and delivery confirmation"]
-    Confirm -->|Archive locally| Archive["comet archive"]
-    Confirm -->|Archive and push| Archive
-    Confirm -->|Archive, push, and open PR| Archive
-    Confirm -->|Archive coordination documents only| Documents["Archive documents and verify receipt"]
+    Entry["Validate entry state"] --> Confirm["Pause point 9: final archive and delivery confirmation"]
+    Confirm -->|Archive locally / Archive and push / Archive, push, and open PR| Decide["propose-archive → decide-archive<br/>record archive approval and delivery mode"]
     Confirm -->|Adjust or verify again| Reopen["archive-reopen to verify"]
-    Confirm -->|Not yet| Keep["Keep active + pending"]
-    Archive --> State["Write branch_status: handled"]
-    State --> Guard["comet guard archive"]
-    Guard --> Commit["One archive commit"]
-    Commit -->|Local only| Clear["clear-selection"]
-    Commit -->|Remote delivery selected| Push["Push once"]
-    Push -->|PR selected| PR["Open PR"]
-    Push -->|Push only| Clear
-    PR --> Clear
-    Documents --> Clear
+    Confirm -->|Not yet| Keep["Keep active in phase: archive"]
+    Decide --> Archive["comet archive and guard archive --apply"]
+    Archive --> Commit["Stage archive-owned files explicitly<br/>create one archive commit"]
+    Commit -->|Local only| Complete["complete-delivery --commit <sha><br/>verify commit and finish Run"]
+    Commit -->|Remote delivery selected| Push["Push to bound remote branch<br/>open PR if selected"]
+    Push --> Complete
+    Complete --> Clear["clear-selection"]
 ```
 
 ## The invoked skill
@@ -58,18 +52,24 @@ Before confirmation, Comet shows the change, verification report, bound branch, 
 | **Confirm archive and push now**   | Archives, creates one complete commit, and pushes the current bound branch                                          |
 | **Confirm archive, push, and PR**  | Archives, pushes the one complete commit, then opens a PR                                                           |
 | **Adjust or verify again**         | Runs `archive-reopen`, returns to Verify, and invokes `/comet-verify`                                               |
-| **Do not archive yet**             | Does not confirm or archive; keeps the change active with `phase: archive` and `branch_status: pending`             |
+| **Do not archive yet**             | Does not confirm or archive; keeps the change active (stays in `phase: archive`)                                    |
 
-After you choose a delivery option in conversation, the Agent saves your delivery choice and records archive confirmation in the background (`archive_confirmation` is maintained automatically by Comet and must not be edited by hand) before executing Archive.
+<Note>
+  Only legacy Compat mode in a non-Git coordination root offers the additional "Archive coordination
+  documents only" branch; regular Git repositories and new SDK Classic changes follow the five
+  options above.
+</Note>
+
+After you choose a delivery option in conversation, the Agent records archive approval and delivery choice in the background via `propose-archive` and `decide-archive` (automatically maintained by Comet; do not hand-edit state files) before executing Archive.
 
 ## Background archive execution and single commit
 
 After confirmation, the Agent runs four protected steps behind the scenes:
 
-1. **Archive and merge main specs**: The Agent runs `comet archive` (with a recoverable checkpoint) to invoke OpenSpec, merge the delta into the main specs, move the change directory, validate the main specs, annotate the Design Doc and Plan, and write `archived: true` in the actual archive directory.
-2. **Update delivery state and run guard**: The Agent sets `branch_status: handled` and runs `comet guard <change-name> archive` before committing so `archived: true` and `branch_status: handled` enter the same archive commit. (`handled` alone does not prove that a commit, push, or PR succeeded and cannot replace the delivery choice record.)
-3. **Stage only change-owned paths and commit**: The Agent explicitly stages only paths attributable to the current change — the former active change path and actual archive path, updated main specs, archive metadata in the Design Doc and Plan, and the final `.comet.yaml` in the archive directory — reviews the staged diff, and creates one archive commit. It must not use `git add -A` or include unrelated user changes.
-4. **Complete remote delivery and clear selection**: After the archive commit succeeds, Comet performs only the delivery method selected during confirmation (keep locally, push the bound branch once, or push once and open a PR). Archive no longer loads Superpowers `finishing-a-development-branch` or asks about local merge, keeping the branch, or deferring push after archiving; to defer delivery, choose **Do not archive yet** before the irreversible operation. Once selected operations finish, the Agent runs `comet state delivery <change-name> --verify` and clears the current selection with `comet state clear-selection` only when verification returns `verification.status: complete`, leaving no uncommitted `.comet.yaml` behind.
+1. **Record archive approval and execute archive**: After submitting the archive proposal and recording user confirmation, the Agent runs `comet archive` (with a recoverable checkpoint) to invoke OpenSpec, merge the delta into the main specs, move the change directory, validate the main specs, annotate the Design Doc and Plan, and write `archived: true` in `comet-state.yaml` (`.comet.yaml` for legacy changes) inside the actual archive directory.
+2. **Pass the archive phase guard**: The Agent runs `comet guard <change-name> archive --apply` to verify that all archived files and state are complete.
+3. **Stage only change-owned paths and commit**: The Agent explicitly stages only paths attributable to the current change — the former active change path and actual archive path, updated main specs, archive metadata in the Design Doc and Plan, and the final `comet-state.yaml` (`.comet.yaml` for legacy changes) in the archive directory — reviews the staged diff, and creates one archive commit. It must not use `git add -A` or include unrelated user changes.
+4. **Complete remote delivery and reconcile wrap-up**: After the archive commit succeeds, Comet performs only the delivery method selected during confirmation (keep locally, push the bound branch once, or push once and open a PR). The default SDK path then calls `comet state complete-delivery <change-name> --commit <sha> [--pr-url <url>]` to verify the commit and remote state and end the Run (without calling legacy `state set branch_status handled`), and finally clears the current selection with `comet state clear-selection`.
 
 <Accordion title="Background commands and terminal troubleshooting (run automatically by the Agent)">
 
@@ -79,30 +79,40 @@ To preview the archive without modifying files in a terminal, run:
 comet archive "<change-name>" --dry-run
 ```
 
-The full command sequence that `/comet-archive` executes behind the scenes is shown below for reference and troubleshooting:
+The full command sequence that `/comet-archive` executes behind the scenes in default SDK mode is shown below for reference and troubleshooting:
 
 ```bash
-# 1. Save delivery choice and confirm archive
-comet state delivery <change-name> --file <delivery-choice.json>
-comet state transition <change-name> archive-confirm
+# 1. Propose archive and delivery mode, and record approval after explicit user confirmation
+comet state propose-archive <change-name> --mode <local|push|pr> --json
+comet state decide-archive <change-name> --decision approved --proposal-hash <proposalHash> --json
 
-# 2. Merge delta specs, move the change, and annotate artifacts
+# 2. Merge delta specs, move the change, annotate artifacts, and pass the archive guard
 comet archive "<change-name>"
+comet guard <change-name> archive --apply
 
-# 3. Mark branch_status as handled and pass the archive guard
-comet state set <change-name> branch_status handled
-comet guard <change-name> archive
-
-# 4. Stage only reviewed archive paths and create one archive commit
+# 3. Stage only reviewed archive paths and create one archive commit
 git add -- <reviewed archive paths...>
 git diff --cached --stat
 git commit -m "chore: archive <change-name>"
 
-# 5. If remote delivery was selected, push the bound branch and open a PR as needed (skip for local-only)
+# 4. If remote delivery was selected, push the bound branch and open a PR as needed (skip for local-only)
 git push -u origin <bound-branch>
 # If "Confirm archive, push, and PR" was selected, create the PR here (for example, gh pr create)
 
-# 6. Verify delivery result; run clear-selection only after --verify returns verification.status: complete
+# 5. Verify commit and remote delivery, finish the Run, and clear current selection
+comet state complete-delivery <change-name> --commit <commit-sha> [--pr-url <url>]
+comet state clear-selection
+```
+
+Legacy Compat mode commands (for historical changes using `.comet.yaml` only):
+
+```bash
+comet state delivery <change-name> --file <delivery-choice.json>
+comet state transition <change-name> archive-confirm
+comet archive "<change-name>"
+comet state set <change-name> branch_status handled
+comet guard <change-name> archive
+# After creating the single archive commit and optional push/PR, verify and clear selection:
 comet state delivery <change-name> --verify
 comet state clear-selection
 ```

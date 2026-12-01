@@ -39,29 +39,29 @@ Both aim to integrate OpenSpec and Superpowers into a single workflow, but their
 
 **superpowers-bridge** is an [OpenSpec native schema bundle](https://github.com/JiangWay/openspec-schemas) Copy it to the current OpenSpec root directory of the project's `schemas/` (the default for Classic new projects is `docs/openspec/schemas/`, and for projects that retain the old layout, it is `openspec/schemas/`), and select it by pressing change with `--schema superpowers-bridge`. It is a **pure prompt layer integration** - without modifying the source code of Superpowers or the OpenSpec CLI, the order is constrained by the artifact DAG (`brainstorm → proposal → design → specs → tasks → plan → verify → retrospective`) and prose `PRECHECK` in `schema.yaml`. It also fills in a `retrospective` artifact that was natively missing from Superpowers and prioritized evidence.
 
-**Comet** is an independent npm package (`@rpamis/comet`), featuring cross-platform Node runtime, `.comet.yaml` state machine, hook hard interception, diagnosis and recovery. The core difference between the two:
+**Comet** is an independent npm package (`@rpamis/comet`), featuring a cross-platform Node runtime, `comet-state.yaml` (legacy `.comet.yaml`) state machine, PreToolUse Hook interception, diagnostics, and checkpoint recovery. The core differences between the two:
 
     | Dimension | superpowers-bridge | Comet |
     | --- | --- | --- |
     | Form | OpenSpec schema bundle copied into the current OpenSpec root `schemas/` directory | Independent npm package + CLI + Node runtime |
     | Integration Layer | Pure prompt layer without modifying source code / CLI | Prompt layer + engineering runtime (state machine, hooks, guard) |
     | Orchestration | Artifact DAG + prose description adjusted sequentially by model/manual invocation | Five-stage state machine with scripted [auto-transition](/en/concepts/auto-transition) |
-    | State / Recovery | Only artifact files exist without explicit stage states | [`.comet.yaml` state machine](/en/concepts/state-management) + [compression recovery](/en/concepts/context-compression) |
+    | State / Recovery | Only artifact files exist without explicit stage states | [`comet-state.yaml` state machine](/en/concepts/state-management) + [checkpoint recovery](/en/concepts/context-compression) |
     | Constraint Strength | Prose `PRECHECK` (read but not enforced) | [phase-guard rules injected each round + hook hard interception](/en/concepts/decision-points) |
     | Platform Requirements | Requires subagent platforms; otherwise falls back to spec-driven | Cross-platform, no mandatory subagent requirement, graceful fallback paths |
     | Entry Points | Only `/opsx:*` commands take effect; natural language triggers do not enter workflow | [Intent routing](/en/concepts/intent-routing) routes from any input to appropriate stages |
     | Tiering | Relies on manual judgment of "whether to create a change" | Built-in [hotfix](/en/presets/hotfix)/[tweak](/en/presets/tweak) presets |
-    | Scope | A development workflow schema | Workflow + Skill Platform ([composition](/en/skill-creator/getting-started) / [eval](/en/cli/eval) / [dashboard](/en/dashboard/overview)) |
+    | Scope | A development workflow schema | Workflow + Skill Platform ([composition](/en/skill-creator/getting-started) / [eval](/en/cli/eval) / [local console](/en/dashboard/overview)) |
 
   </Accordion>
 
   <Accordion title="Since both are OpenSpec and Superpowers, what are the advantages of Comet">
 Compared with pure schema integrations like superpowers-bridge, Comet's advantages are concentrated in four points:
 
-    1. **Recoverable State Machine**: `.comet.yaml` explicitly records `phase`, `build_mode`, `tdd_mode`, and `review_mode`. After compressing long tasks or contexts, breakpoints can be restored directly from these states.
-    2. **Forcibly blocks violations**: Comet has `comet-hook-guard.mjs` (PreToolUse hook) for hard interception, along with phase-guard rules for each round of injection - for instance, it blocks business-code edits during the design phase and throws an error when the flow skips a stage. Pure schema `PRECHECK` is just prose, and the model can "read but not execute".
+    1. **Persistent state and checkpoint recovery**: `comet-state.yaml` (`.comet.yaml` for legacy changes) and Runtime jointly maintain `phase`, `build_mode`, `tdd_mode`, and `review_mode`. Even across long tasks or context compression, breakpoints can be restored directly from these states.
+    2. **Forcibly blocks violations**: On platforms that support Hooks, Comet uses a unified PreToolUse Router Hook together with phase-guard rules — for instance, it blocks business-code edits during the design phase and throws an error when the flow skips a stage. Pure schema `PRECHECK` is just prose, and the model can "read but not execute".
     3. **Stable entry across platforms**: intent routing can map natural-language requests directly to the right phase, without relying on a fixed `/opsx:*` trigger path, and without requiring a subagent-only platform.
-    4. **Other product entry points**: `/comet-any` creates and combines Skills, `comet eval` evaluates a local Skill, and `comet dashboard` displays changes.
+    4. **Other product entry points**: `/comet-any` creates and distributes reusable Skill apps, `comet eval` evaluates a local Skill, and `comet dashboard` provides a local web console.
 
 If you only need Superpowers design templates in OpenSpec and are comfortable running each command manually, Superpowers-Bridge is a smaller integration. Comet adds workflow recovery, controls on what the Agent can do, support for multiple platforms, and evaluation tools. See [Comet and industry practice](/en/concepts/comet-vs-industry) for details.
 
@@ -73,22 +73,24 @@ If you only need Superpowers design templates in OpenSpec and are comfortable ru
 
 <AccordionGroup>
   <Accordion title="How does the Agent know where it has reached when it comes back after an interruption">
-Comet does not rely on chat history. Each time `/comet` is called and the configuration enters Classic, the internal `/comet-classic` will re-read the `.comet.yaml` and OpenSpec artifacts of the active change, determine whether the current stage and evidence are consistent, and then route to the correct stage Skill.
+Comet does not rely on chat history. Each time `/comet` is called and the configuration enters Classic, the internal `/comet-classic` reads the active change's state file (`comet-state.yaml` or legacy `.comet.yaml`), Runtime state, and actual OpenSpec artifacts on disk, verifies consistency, and then routes to the matching stage Skill.
   </Accordion>
 
 <Accordion title="comet status cannot find my change">
-  This change might have been created with the original `/opsx:new`. If `.comet.yaml` is missing, it
-  will be silently skipped by `comet status`. You can invoke `/comet` in your Agent platform and
-  select Classic to let Comet take over the change and generate the status file. For details, see
-  "Orphan changes" in [Adopting Existing Projects](/en/guides/existing-project).
+  This change might have been created with the original `/opsx:new` and is missing a
+  `comet-state.yaml` (or `.comet.yaml`) state file. `comet status` lists it under unmanaged
+  OpenSpec changes, and recovery probes skip it to avoid accidental triggers. To bring it under
+  Comet management, invoke `/comet` in conversation, explicitly name the change, and confirm the
+  workflow so Comet can initialize the state file. For details, see "Orphan changes" in [Adopting
+  Existing Projects](/en/guides/existing-project).
 </Accordion>
 
-  <Accordion title="Can .comet.yaml be edited manually?">
-User-visible fields (`workflow`, `phase`, `build_mode`, etc.) should normally transition via `/comet-classic` and phase guards; do not manually modify `phase`. Run-state fields maintained automatically by Comet (machine-owned, in `.comet/run-state.json` or `.comet/runs/<run-id>`) must never be modified manually. When troubleshooting, use the `comet-state` command. For details, see [State Management](/en/concepts/state-management).
+  <Accordion title="Can comet-state.yaml (or .comet.yaml) be edited manually?">
+User-visible fields (`workflow`, `build_mode`, etc.) should transition via `/comet-classic` and phase guards; do not manually modify `phase`, as that causes state files to diverge from disk artifacts. Runtime files maintained automatically by Comet (such as `run-state.json`) must never be edited manually. When troubleshooting, have the Agent use standard `comet state` commands. For details, see [State Management](/en/concepts/state-management).
   </Accordion>
 
   <Accordion title="What should I do if progress is lost after context window compression?">
-During the design phase, `brainstorm-summary.md` is written as a recovery checkpoint. During the build phase, sub-agents persist checkpoints. To recover, simply invoke `/comet`. Once in Classic mode, the internal router reads the file state directly and locates the breakpoint. For details, see [Restoring Interrupted Work](/en/guides/resuming-workflow).
+Progress is not lost. During the design phase, `brainstorm-summary.md` is saved as a recovery checkpoint, and during the build phase each subtask persists checkpoints. To recover, simply invoke `/comet`; Comet reads the state and artifacts on disk directly to locate the breakpoint. For details, see [Restoring Interrupted Work](/en/guides/resuming-workflow).
   </Accordion>
 </AccordionGroup>
 
@@ -108,11 +110,12 @@ A core principle of Comet is that brainstorming cannot be skipped (except for ho
 </Accordion>
 
 <Accordion title="How do phases advance? Do I need to operate manually?">
-  Phase advancement is handled by the guard script `comet-guard.mjs --apply`. With
-  `auto_transition: true` (the default), completing one phase automatically invokes the next phase
-  Skill. With `auto_transition: false`, the workflow pauses and you run the HINT manually. Phase
-  advancement still occurs either way; this setting only controls whether the next phase Skill is
-  triggered automatically.
+  Phase advancement is handled in the background by the Agent calling the public CLI{' '}
+  `comet guard <change-name> <phase> --apply` (with approval hashes or check results attached per
+  SDK stage as needed). With `auto_transition: true` (the default), completing one phase
+  automatically invokes the next phase Skill. With `auto_transition: false`, the workflow pauses and
+  prints a hint so you can trigger the next step manually. Phase advancement still occurs either
+  way; this setting only controls whether the next phase Skill is triggered automatically.
 </Accordion>
 
   <Accordion title="Do design edits require rebuilding a handoff package?">
@@ -142,15 +145,15 @@ Both skip full brainstorming while preserving OpenSpec state, verification, and 
 
 <AccordionGroup>
   <Accordion title="How do I stop the Agent from committing automatically?">
-Auto-commit is Superpowers' own behavior. You can have the AI generate a hook or rule that blocks `git commit` to stop it.
+Comet follows your project's existing Git commit policy by default (creating only the single archive commit after your confirmation in archive), and `.comet/config.yaml` has no option to block `git commit`. If you want to restrict automatic commits during development or subtask execution, define explicit commit rules in your project's `AGENTS.md` or personal memory (for example, "Do not run `git commit` without explicit confirmation").
   </Accordion>
   <Accordion title="I'm halfway through writing the code and I'm not satisfied with the solution. What should I do">
-First, stop the Agent and don't continue writing the code. Then handle it according to what you have actually done:
+First, stop the Agent and don't continue writing code. Then handle it according to what you have actually done:
 
-    - **You have changed the spec, design or tasks**: Directly call `/comet` again. After entering the Classic configuration, Comet will re-read `.comet.yaml` and OpenSpec artifacts and restore to the correct phase according to the current phase.
-    - **You have modified the code yourself**: Call `/comet` again and tell the Agent: "I have modified the code. Please restore it to the current workspace." Comet will inspect the uncommitted changes in the workspace and determine which phase they belong to.
+    - **You manually edited the spec, design, or plan**: Invoke `/comet` again. The Agent first evaluates how those document changes affect existing implementation and check evidence, then decides whether to continue directly, rerun only affected checks, or roll back to an upstream stage for reconfirmation — it does not roll back unconditionally.
+    - **You modified the code yourself**: Invoke `/comet` again and tell the Agent: "I have adjusted the code; please assess progress from the current workspace." The Agent inspects uncommitted changes and evaluates the next steps.
 
-If both the spec and the code have been modified, restore them first using `/comet`. You need to explain whether these changes represent the new plan; Do not manually modify the `phase` or `.comet/run-state.json` of `.comet.yaml`. Comet will recover from the current file state and persistent artifacts.
+If both the spec and the code have been modified, recover through `/comet` first and clarify whether the edits represent the updated plan; do not manually edit `phase` in `comet-state.yaml` (legacy `.comet.yaml`) or `run-state.json`. Comet recovers from disk state and persistent artifacts.
 
   </Accordion>
   <Accordion title="After using Comet, the Token consumption increases and the time becomes longer">

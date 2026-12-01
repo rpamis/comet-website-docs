@@ -35,81 +35,81 @@ The publishing phase runs `review` → `approve` → `run` → `distribute`. Rev
 ## Full example
 
 ```bash
-# Read the full readiness and blockers
-comet creator status review-helper --project . --json
+# 1. Check Bundle publishing readiness, completed steps, and blockers
+comet bundle status review-helper --project . --json
 
-# Only want to know the next command to run
-comet creator next review-helper --project . --json
-
-# Generate a review summary
+# 2. Compile and generate a pre-publish review summary for the target platform
 comet publish review review-helper --platform claude --json
 
-# Human approval
+# 3. Human approval
 comet publish approve review-helper --reviewer alice --json
 
-# Publish the approved candidate
+# 4. Publish the approved candidate
 comet publish run review-helper --platform claude --json
 
-# Distribution preview (mandatory)
+# 5. Distribution preview (mandatory before actual distribution)
 comet publish distribute review-helper --platform claude --scope project --preview --json
 
-# Distribution
+# 6. Execute distribution
 comet publish distribute review-helper --platform claude --scope project --json
 ```
 
 ## Common options
 
-| Option                      | Description                                                                             |
-| --------------------------- | --------------------------------------------------------------------------------------- |
-| `--project <dir>`           | Project root (default `.`)                                                              |
-| `--json`                    | Output structured JSON                                                                  |
-| `--platform <id>`           | Target platform (repeatable)                                                            |
-| `--scope <project\|global>` | Distribution scope                                                                      |
-| `--reviewer <name>`         | Reviewer (required for `approve`)                                                       |
-| `--locale <locale>`         | Language                                                                                |
-| `--overwrite`               | Overwrite an existing publish candidate (`run`) or existing distribution (`distribute`) |
-| `--preview`                 | Distribution preview                                                                    |
-| `--confirm-executables`     | Confirm executable disclosure                                                           |
-| `--skip-capability <cap>`   | Skip an optional capability (repeatable)                                                |
+| Option                      | Description                                                                                                       |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `--project <dir>`           | Project root (default `.`)                                                                                        |
+| `--json`                    | Output structured JSON                                                                                            |
+| `--platform <id>`           | Target Agent platform; `review` and `run` accept a single platform, while `distribute` can be repeated for multiple platforms |
+| `--scope <project\|global>` | Distribution scope: `project` or `global`                                                                         |
+| `--reviewer <name>`         | Reviewer name (required for `approve`)                                                                            |
+| `--locale <locale>`         | Language of published artifacts                                                                                   |
+| `--overwrite`               | Overwrite an existing publish candidate (`run`) or existing distribution (`distribute`)                           |
+| `--preview`                 | Distribution preview                                                                                              |
+| `--confirm-executables`     | Confirm permissions for executable scripts or hooks in the package                                                |
+| `--skip-capability <cap>`   | Skip an optional capability (repeatable)                                                                          |
 
-## Only want the next step: comet creator next
+## Check Bundle status and next step: comet bundle status
 
-`comet creator status` gives you the full readiness conclusion and blockers. If you **only want to know which single command to run now**, use `comet creator next` — it prints one recommended next step and exposes no backend Bundle commands:
+To inspect a Bundle's current publishing readiness, missing evaluation or approval items, and the recommended next command, run `comet bundle status` (for SDK workflow application authoring flows, use [`comet creator status` / `next`](/en/cli/creator)):
 
 ```bash
-comet creator next review-helper --project . --json
+comet bundle status review-helper --project .
 ```
 
-The text output looks roughly like this:
+The terminal output lists completed items, missing items, and the suggested command, for example:
 
 ```text
-Next step for review-helper
+Advanced details:
+Bundle: review-helper
 Status: draft
+Hash: <current-draft-hash>
+Draft: .comet/bundle-drafts/review-helper
+Eval: passed (quick) @ <current-draft-hash>
+Review: missing; run comet publish review before approval
+Next action: request-review
 Current step: review
-Action: request-review
-Command: comet publish review review-helper --platform claude --json
+User next step: Review and approve before publishing
 Reason: Current draft hash is missing review approval
-Requires confirmation: yes
+Suggested user command: comet publish review review-helper --platform claude --json
 ```
 
-The `--json` mode additionally returns structured fields:
+Adding `--json` returns structured status with these core fields:
 
-| Field                                | Meaning                                                               |
-| ------------------------------------ | --------------------------------------------------------------------- |
-| `status` / `currentStep`             | The candidate's current status and stage                              |
-| `nextStep.action` / `nextStep.label` | The category of the recommended action and a human-readable label     |
-| `nextStep.command`                   | The command you **should run directly** (arguments already filled in) |
-| `nextStep.reason`                    | Why this step is recommended                                          |
-| `nextStep.requiresUserConfirmation`  | Whether you must confirm first (e.g., approve, distribute)            |
-| `preferenceDrift.changed`            | Whether the project Skill preferences drifted after this flow started |
+| Field                                            | Meaning                                                                                     |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `status` / `currentHash`                         | Current Bundle status and draft content hash                                                |
+| `nextAction.action` / `nextAction.reason`        | Recommended next action and its reason                                                      |
+| `resumeSummary.currentStep`                      | Current publishing step                                                                     |
+| `resumeSummary.recommendedNextStep`              | Recommended next step, including `userLabel`, `userCommand`, `backendCommand`, and `reason` |
+| `resumeSummary.completed` / `resumeSummary.missing` | Completed prerequisites and remaining blockers                                           |
+| `resumeSummary.preferenceDrift.changed`          | Whether the project's Skill preference rules changed after the draft started                |
 
 <Tip>
-  <code>comet creator next</code> is for resuming an{' '}
-  <strong>interrupted <code>/comet-any</code> flow</strong>: it translates the backend Bundle's next
-  action into one user command, so you never have to read internal state. When{' '}
-  <strong>preference drift</strong> (<code>preferenceDrift.changed</code>) is true,{' '}
-  <code>advisory</code> mode warns and <code>strict</code> mode blocks by default — you decide
-  whether to keep the old plan or regenerate.
+  If <strong>preference drift</strong> (<code>resumeSummary.preferenceDrift.changed === true</code>)
+  is detected, the project's Skill preference configuration changed after the draft was created.
+  Before publishing, decide whether to keep the current draft or update it and re-run evaluation
+  and review.
 </Tip>
 
 ## Distribution preview is mandatory

@@ -1,6 +1,6 @@
 ---
 title: 'Native Runtime protection and recovery'
-description: 'Understand Native task ownership isolation, Hook Guard write interception rules, document and allowlist settings, PID-free locking, and the read-only ambient resume probe.'
+description: 'Understand Native task ownership isolation, Hook Guard write interception rules, document and allowlist settings, lock-free workflow design, and the read-only ambient resume probe.'
 ---
 
 AI coding tools tend to cause two kinds of accidents in complex repositories: editing application code before requirements are confirmed or during verification, and writing files into the wrong directory or corrupting state files when multiple branches and tasks coexist.
@@ -29,13 +29,13 @@ On Agent platforms that support Hooks, every file-write tool call passes through
 | --- | --- | --- |
 | **Shape** | The current change's `brief.md`, draft Specs, and `children.yaml`. | Blocks edits to application source code before requirements are confirmed (if you intend an unrelated edit, prompts to clear task selection first). |
 | **Build** | Application code and tests inside the change's bound workspace. | Blocks writing into a shared planning directory before a Build worktree is provisioned, and blocks a Supervisor parent from editing code directly during Build. |
-| **Verify** | Read-only inspection (under `native.document_writes: allow`, manual tweaks are preserved for the Agent to assess impact). | Blocks bypassing the workflow to edit implementation during verification; issues must return to Build via `continuation`. |
-| **Archive** | Spec merges and directory moves executed transactionally by the Runtime. | Blocks Verify-only revisions from Archive and blocks manual edits to archive control files. |
+| **Verify** | Read-only verification; under default `native.document_writes: allow`, manual edits are allowed and handed to the Agent to assess impact. | When set to `revert`, Hook Guard strictly blocks application code writes; verification itself does not edit code, and issues return to Build via `continuation`. |
+| **Archive** | Spec merges and directory moves executed transactionally by the Runtime. | Blocks Verify-only revisions from Archive and manual edits to archive control files (when set to `revert`, application code writes are blocked as well). |
 
 ### 2. Six path and ownership misoperation guards
 
 1. **Block manual edits to Runtime control files**: Direct edits to `.comet/current-change.json`, workspace runtime state directories, or a change's `comet-state.yaml`, `verification.md`, and `capability-association.yaml` are rejected immediately.
-2. **Block unregistered formal files and wrong artifact roots**: Creating `changes/<name>/brief.md` manually without registering the change, or writing into a misconfigured `.comet/comet/changes/` path outside the project's `native.artifact_root` (default `docs/comet/changes/`), is intercepted with the correct registration step or target path.
+2. **Block unregistered formal files and wrong artifact roots**: Creating `changes/<name>/brief.md` manually without registering the change, or writing into a misconfigured `.comet/comet/changes/` path outside the project's `native.artifact_root` (default `docs`, corresponding to the active directory `docs/comet/changes/`), is intercepted with the correct registration step or target path.
 3. **Protect published project Specs**: Editing published `specs/<capability>/spec.md` directly is blocked; the Guard directs edits into the current change's draft Spec so they merge cleanly during Archive.
 4. **Block mixing formal requirements and code in a single write**: A single write call that modifies both `brief.md`/`specs/` and application source code or ordinary documents is rejected so requirement updates and implementation remain separate steps.
 5. **Block cross-change miswrites**: Attempting to edit formal files belonging to another active change (or an unregistered change) prompts you to switch tasks first or open a dedicated worktree for the new requirement.
@@ -45,25 +45,26 @@ On Agent platforms that support Hooks, every file-write tool call passes through
 
 Hook Guard uses two settings in `.comet/config.yaml` to control allowed writes outside Build (see [Native configuration](/en/native/configuration) for full fields and YAML examples):
 
-- **Non-Build document writes (`native.document_writes`)**: Default `allow` permits edits to `walkthrough.html`, `.comet/config.yaml`, and ordinary documents outside the artifact root, preserving the Run so the Agent can inspect the diff and assess impact without blindly wiping approvals or verification records. Setting `revert` blocks ordinary document edits outside Build as well.
+- **Non-Build write policy (`native.document_writes`)**: `walkthrough.html` and `.comet/config.yaml` are always allowed regardless of this setting. Default `allow` permits ordinary document edits outside the artifact root and preserves manual edits during Verify and Archive so the Agent can inspect the diff and assess impact without blindly wiping approvals or verification records. Setting `revert` causes Hook Guard to block ordinary document writes outside the artifact root in non-Build stages and strictly block application code writes during Verify and Archive.
 - **Custom Hook allowlist (`hook.allow_paths`)**: Allows project-specific scripts to write to designated project-relative directories and their subpaths (paths outside the project root are allowed by default). `.comet/`, the Native artifact root, and the Classic artifact root cannot be bypassed via the allowlist; if a single write touches both an allowlisted path and a protected path, the protected target is still blocked.
 
 ### Hook security boundary
 
 Hook Guard intercepts only file-write tool calls exposed by the Agent platform—it is **not an operating-system sandbox**. Files saved directly in an external editor, written by third-party background processes, or modified through unexposed platform channels do not trigger Hooks. In addition, some Agent platforms require explicitly enabling or trusting Hooks in settings; installing a plugin alone does not guarantee Hooks are active. For this reason, diff verification in Verify and candidate/workspace checks in Archive remain the final line of defense.
 
-## PID-free locking and concurrency isolation
+## Lock-free workflow design and concurrency isolation
 
 - **Commands run directly via platform tools**: Builds, tests, and static checks run directly through Agent platform tools. The Runtime does not host these processes or track command PIDs and stop receipts.
 - **Single writer and worktree isolation**: Only one writer updates state in a workspace at a time, while parallel tasks are physically isolated in separate Git worktrees.
-- **Locks release on process exit**: Local transaction locks release automatically when a process exits, removing reliance on historical PIDs to judge liveness and eliminating manual stale-lock cleanup.
+- **No workflow file locks**: Native creates no workflow process locks or file locks when writing state, and does not rely on historical PIDs to judge liveness or require manual lock cleanup. Recovery after interruptions relies on unfinished transaction records (storage locks for shared plugin and installation directories are diagnosed separately via `comet doctor --lock-file`).
 
 ## Read-only ambient resume probe (`comet resume-probe`)
 
 When you open a new session and say something like "continue that change" or "finish running verification", the read-only `comet resume-probe` checks whether the current workspace has a recoverable active task **without changing the selected change or switching Git branches**.
 
-The probe understands clause-level negation and exclusions to minimize false triggers:
+The probe combines semantic confirmation with clause-level negation detection to minimize false triggers:
 
+- **Ask for confirmation on semantic matches**: In a new session, if you mention something related to an existing task without naming the change or explicitly asking to continue it, the probe asks you to confirm whether to resume—even when only one active task exists in the workspace—instead of silently entering the workflow.
 - **Detects negated clauses**: It splits sentences on punctuation and conjunctions like "but" / "however". If a change name or resume verb appears inside a negated clause (such as "don't resume auth-fix, just answer a question first"), it will not treat the prompt as a resume request.
 - **Distinguishes declining a new workflow from resuming an old task**: Saying "don't start a new workflow, continue the previous one" is still recognized as resuming the existing task.
 - **Explicit opt-out phrases**: Phrases like "without comet", "just explain", or "answer only" bypass workflow routing immediately.

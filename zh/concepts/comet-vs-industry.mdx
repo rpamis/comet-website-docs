@@ -55,19 +55,19 @@ Comet 通过 **Docker 容器为每个测试任务提供干净的隔离环境，�
 
 ### 跨平台 Node 运行时体系
 
-从 0.4.0 版本起，Comet 将原有的 Bash 脚本体系重构为跨平台的 Node `.mjs` 执行器，底层由统一的 TypeScript 运行时提供支撑，Windows 开发者不再需要配置 WSL 或 Git Bash。跨平台轻量运行时是现代 Agent 工具链的重要基础，具体演进过程请参考 [0.3.9 到 0.4.0 的运行时重构复盘](/zh/tech-blog/comet-0.3.9-to-0.4.0)。
+Comet 采用跨平台的 Node `.mjs` 执行器与统一的 TypeScript 运行时，Windows 开发者无需配置 WSL 或 Git Bash 即可运行完整工作流。具体演进过程请参考 [0.3.9 到 0.4.0 的运行时重构复盘](/zh/tech-blog/comet-0.3.9-to-0.4.0)。
 
 ### 状态机分层与零依赖断点恢复
 
-Comet 把任务状态分为三层：供人阅读和编辑的 `.comet.yaml`、由 Comet 自动维护的 `run-state.json`，以及只允许追加的审计日志 `state-events.jsonl`。无论因为什么原因中断，流程都能基于检查点复原，Agent 不需要靠易丢失的对话上下文来猜测状态。关于状态机的详细架构，请阅读 [状态管理](/zh/concepts/state-management)。
+Comet 将可读的任务进度与底层运行记录分层持久化：项目仓库中的 `comet-state.yaml`（历史 Classic 兼容 `.comet.yaml`）展示阶段进度并保存恢复检查点，底层运行状态、动作领取与审计记录由 Runtime 独立维护（Classic 兼容布局另保留 `run-state.json` 与只追加的 `state-events.jsonl`）。无论因为什么原因中断，流程都能基于检查点复原，Agent 不需要靠易丢失的对话上下文来猜测状态。关于状态机的详细架构，请阅读 [状态管理](/zh/concepts/state-management)。
 
 ### 意图识别与参数槽位提取
 
-Comet 将自然语言需求结构化解析为意图帧（`CometIntentFrame`），涵盖意图分类（带置信度）、核心实体抽取，以及风险参数槽位（slot，从请求里提取的关键字段）填充，例如 `requested_action`、`workflow_candidate`、`scope`、`public_api_change` 等危险信号。最终由运行时根据确定性优先级计算出最优路由。这是自然语言理解（NLU）与工业级任务型对话系统的**标准工程做法**。这套技术在智能客服和任务机器人中已经很成熟，Comet 把它应用在 AI 编程工作流的调度上，把路由逻辑从“不可控的自然语言模糊推测”升级为“结构化证据驱动的确定性判定”。详见 [意图识别与路由](/zh/concepts/intent-routing)。
+在 Classic 工作流路由中，Comet 先将自然语言需求解析为结构化的意图与风险字段（包括请求动作、候选工作流、影响范围及是否涉及公共接口变更等），再由运行时按固定优先级规则计算目标路由。这是自然语言理解（NLU）与工业级任务型对话系统的**标准工程做法**。这套技术在智能客服和任务机器人中已经很成熟，Comet 把它应用在 AI 编程工作流的调度上，把路由逻辑从“不可控的自然语言模糊推测”升级为“结构化证据驱动的规则判定”。详见 [意图识别与路由](/zh/concepts/intent-routing)。
 
 ### 门禁外置：校验检测 + Hook 拦截防护
 
-Comet 的阶段安全由双层防线协同守护：`comet-guard` 与 `comet-state transition` 共享同一套 TypeScript 状态转换规则表，阶段条件未全部满足时直接阻断状态更新；同时，在工具调用执行前由 PreToolUse hook（`comet-hook-guard.mjs`）动态拦截破坏性的写操作。阿里云开发者社区在总结 Harness 架构时提出了高度一致的观点<sup>[8]</sup>：该文强调，校验体系是 Harness 保持稳定的命脉，并详细说明了用确定性校验门禁和实时 Hook 拦截来保护执行边界的做法。
+Comet 的阶段安全由双层防线协同守护：状态转换校验与阶段守卫共享同一套 TypeScript 规则表，阶段条件未满足时直接阻断流转；同时，在支持 Hook 的平台上由统一的 PreToolUse 路由守卫在文件写入前实时拦截越界写操作。阿里云开发者社区在总结 Harness 架构时提出了高度一致的观点<sup>[8]</sup>：该文强调，校验体系是 Harness 保持稳定的命脉，并详细说明了用确定性校验门禁和实时 Hook 拦截来保护执行边界的做法。
 
 “门禁外置”的重要性有充分的研究数据支持：验证反馈质量（Effective Feedback Compute）对 Agent 任务成功率差异的解释度高达 R²=0.94–0.99，显著超越单纯增加 Token 消耗或堆砌工具调用的效果（R²=0.33–0.42）<sup>[8]</sup>。这表明高质量的自动化检查对最终交付的可靠性起着决定性作用。**这正是 Comet 坚持将评测证据作为发布硬条件、并用 Hook 实施底层守卫的核心原因**。**阿里技术的 Harness Engineering 实践进一步将此总结为约束机制、反馈机制与结构化 Rubric 评估构成的完整工程链路**<sup>[9]</sup>，**与 Comet 的“创建 → 评测 → 发布”体系高度契合**。
 

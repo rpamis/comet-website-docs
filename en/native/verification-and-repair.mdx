@@ -22,13 +22,13 @@ Choose the review method based on change risk—just tell the Agent in chat with
 
 | Review method | What you say in chat | Background mechanism and best fit |
 | --- | --- | --- |
-| **Current-session read-only review (default)** | Continue normally; no extra instruction needed. | Uses `--review current-session` in the background; the current session switches to a read-only role and marks the report `self-reviewed`. Fits clear, low-risk changes. |
+| **Current-session read-only review (default)** | Continue normally; no extra instruction needed. | Uses `--review current-session` in the background; the current session switches to a read-only role to complete Verify, and the report notes "Acceptance reviewed in the implementation session" (recorded internally as `self-reviewed`). Fits clear, low-risk changes. |
 | **Independent-session read-only review** | Say "Please run an independent review for this change." | Uses `--review independent` in the background; leaves the Verify task open to be claimed and judged by a separate read-only session different from the Builder. Fits complex changes or critical modules. |
 
 Two strict rules keep reviews trustworthy:
 
 - **Independent review cannot be quietly dropped**: Once you explicitly ask for independent review—or the Builder submits with the independent-review flag—the Runtime persists that requirement in the Run record. Even if later steps omit the flag, an independent read-only session must still claim verification.
-- **Verify is strictly read-only**: Whether in the current session or an independent session, editing application code during Verify is forbidden (and blocked by Hook Guard). Any defect must return to Build to be fixed and resubmitted as a new candidate.
+- **Verify keeps a read-only perspective**: Verification itself does not modify application code; any defect must return to Build to be fixed and resubmitted as a new candidate. If the project sets `native.document_writes` to `revert`, Hook Guard also strictly blocks code writes during Verify (under the default `allow`, manual edits are preserved for the Agent to assess impact).
 
 ## Running checks, reusing evidence, and status values
 
@@ -36,11 +36,13 @@ Two strict rules keep reviews trustworthy:
 
 Builds, unit tests, type checks, linters, and end-to-end tests are executed directly by the Agent via platform tools. The Runtime does not re-run ordinary commands on the Agent's behalf, does not track command PIDs, and does not skip tests mechanically based on file hashes. If Project Knowledge or repository policies inject active verification commands (`<verification command="...">`), the Agent includes them in Verify as well.
 
-Each check recorded in `checks` includes three fields:
+Each check recorded in `checks` includes three required fields and up to two optional evidence fields:
 
 - `name`: Check name;
 - `result`: Observed outcome;
-- `note`: Command run, working directory, exit status, and log reference.
+- `note`: Command run, working directory, exit status, and log reference;
+- `acceptanceIds` (optional): List of related acceptance criterion IDs;
+- `reason` (optional): Reason for adding or rerunning the check.
 
 If an earlier check still applies to the current code and runtime environment, the Agent can cite the existing result. Checks affected by code edits, not yet run, or impacted by environment changes must be executed again.
 
@@ -50,7 +52,7 @@ The Runtime strictly validates enum values in submissions so unrun or unknown ch
 
 | Field | Allowed values | Rules |
 | --- | --- | --- |
-| Builder check records (`checks[].result`) | `passed`, `failed`, `not-run` | Failures, timeouts, skipped checks, and unknown outcomes cannot be reported as passing. |
+| Agent check records (`checks[].result`) | `passed`, `failed`, `not-run`, `unknown`, `timeout` (legacy Compat supports only the first three) | Failures, timeouts, skipped checks, and unknown outcomes cannot be reported as passing. |
 | Per-item acceptance (`acceptance[].result`) | `passed`, `failed`, `blocked` | Every acceptance ID appears exactly once; `failed` and `blocked` must state the reason. |
 | Overall Verifier verdict (`verdict`) | `pass`, `fail`, `blocked` | Must agree with per-item results: any `failed` or `blocked` item prevents an overall `pass`. |
 

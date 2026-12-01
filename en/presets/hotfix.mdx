@@ -40,7 +40,7 @@ Hotfix is generally **not a command you type**. When you call `/comet` and land 
 | A light/medium change that fits a single OpenSpec change, executed through OpenSpec apply, with no need for full deep design or plan | Auto `/comet-tweak` (see [tweak preset](/en/presets/tweak)) |
 | No preset matches                                                                                            | Full `/comet-classic`, following the active change          |
 
-You can also type `/comet-hotfix` directly. To resume normally, keep using `/comet`; once the configuration enters Classic, the internal `/comet-classic` reads the `workflow` field of `.comet.yaml` and routes back to `/comet-hotfix` while the change is in `phase: build`.
+You can also type `/comet-hotfix` directly. To resume normally, keep using `/comet`; once the configuration enters Classic, the internal `/comet-classic` reads the `workflow` field of `comet-state.yaml` (legacy `.comet.yaml`) and routes back to `/comet-hotfix` while the change is in `phase: build`.
 
 ---
 
@@ -73,31 +73,31 @@ If you cannot classify the change, call `/comet` and describe its scope. When th
 
 ```mermaid
 flowchart TD
-    Start["Bug description"] --> S1["Step 1 open<br/>openspec-new-change creates slim artifacts"]
-    S1 --> S2["Step 2 direct build<br/>build_mode: direct, review_mode: off"]
+    Start["Bug description"] --> S1["Step 1 open<br/>confirm workspace, create slim specs, get your approval"]
+    S1 --> S2["Step 2 skip design, direct build<br/>build_mode: direct, review_mode: off"]
     S2 --> Esc{"Escalation signal?"}
-    Esc -->|yes| EscStop["Pause: continue hotfix / escalate full"]
+    Esc -->|yes| EscStop["Pause point 10: escalation evaluation<br/>continue hotfix / escalate full"]
     Esc -->|no| S3["Step 3 root-cause elimination check<br/>(hotfix-specific)"]
     EscStop -->|continue hotfix| S3
-    EscStop -->|escalate full| EscUp["preset-escalate → design"]
+    EscStop -->|escalate full| EscUp["Escalation confirmation flow → design"]
     S3 --> Root{"Root cause removed?"}
     Root -->|no| S2
     Root -->|yes| S4["Step 4 verification<br/>comet-verify"]
     S4 --> Vf{"Verification passed?"}
-    Vf -->|no| VfStop["Pause: verification failure decision"]
+    Vf -->|no| VfStop["Pause point 8: verification failure decision"]
     VfStop -->|fix| S2
-    Vf -->|yes| S5["Step 5 archive<br/>comet-archive (confirm before archiving)"]
+    Vf -->|yes| S5["Step 5 archive<br/>comet-archive (pause point 9 confirmation)"]
     S5 --> Done["Done"]
 ```
 
 ### Step 1: Open (preset open)
 
-Load `openspec-new-change` (without the long `openspec-explore` exploration) and create slim artifacts:
+After confirming the workspace (defaults to `current` when the workspace is clean, has no branch conflicts, and no parallel work is requested), load `openspec-new-change` (without the long `openspec-explore` exploration) and create slim artifacts:
 
 | Artifact | Content |
 | --- | --- |
 | proposal.md | Problem description + root-cause analysis + fix goal (no solution comparison) |
-| design.md | The fix approach (one is enough; no multi-option comparison) |
+| design.md | Minimal single fix approach (generated on demand per schema requirements) |
 | tasks.md | Fix task list |
 | delta spec | **Usually not needed** (only when the fix changes an existing spec acceptance scenario, and only `## MODIFIED Requirements`) |
 
@@ -108,26 +108,29 @@ The Agent initializes and advances the hotfix state in the background (the defau
 ```bash
 comet state init <name> hotfix
 comet state check <name> open
+# Default SDK path (after user approves slim specs and fix scope):
+comet guard <change-name> open --apply --approval-hash <approvalHash>
+# Legacy Compat path:
 comet guard <change-name> open --apply
 ```
 
 </Accordion>
 
-The open guard does **not** require `design.md` for hotfix (only full does), so open jumps straight to build and **skips the design phase**.
+The open guard exempts hotfix from complex design documents; Comet first presents the slim artifacts and fix scope for your explicit approval (default SDK path verifies via `comet guard <name> open --apply --approval-hash <approvalHash>`), then skips the design phase and enters build directly.
 
 ### Hotfix init defaults
 
-`init <name> hotfix` writes the following defaults to `.comet.yaml` (identical to tweak — both skip the design phase):
+`init <name> hotfix` writes the following defaults to `comet-state.yaml` (legacy `.comet.yaml`; identical to tweak — both skip the design phase):
 
 | Field | hotfix/tweak default | (full default) |
 | --- | --- | --- |
 | `build_mode` | `direct` | `null` (chosen at build) |
 | `tdd_mode` | `direct` | `null` (chosen at build) |
 | `review_mode` | `off` | From project config / env (may be null) |
-| `isolation` | `null` (chosen at entry) | `null` (chosen at build) |
+| `isolation` | `null` (decided at open) | `null` (decided at open) |
 | `verify_mode` | `light` | `null` (decided by scale at verify) |
 
-Hotfix pauses once at entry so you can explicitly keep the current branch, create a branch, or create a worktree; it never selects an isolation mode silently. After you confirm, `isolation` and `bound_branch` record the actual execution workspace, and later accidental branch switches are blocked. The remaining build fields use the preset values, and the guard **waives** the `review_mode`/`tdd_mode` selection check for preset workflows. `build_mode: direct` allows hotfix/tweak only by default; full must explicitly set `direct_override: true`.
+Workspace isolation follows the unified workspace preparation rules: when the workspace is clean, has no branch conflicts, and no parallel work is requested, Comet uses `current` directly; when parallel intent is explicit, it uses `worktree`; otherwise it pauses at entry so you can explicitly choose `current`, `branch`, or `worktree`. Once settled, `isolation` and `bound_branch` record the actual execution workspace, and later accidental branch switches are blocked. The remaining build fields use the preset values, and the guard **waives** the `review_mode`/`tdd_mode` selection check for preset workflows. `build_mode: direct` allows hotfix/tweak only by default; full must explicitly set `direct_override: true`.
 
 ### Step 2: Direct build (preset build)
 
@@ -199,34 +202,36 @@ Hotfix's scope decision uses three layers so that a raw file count never becomes
 | New public API introduced | The fix creates a new external interface |
 | Deep architecture issue | The root-cause check finds something that needs an architecture-level solution |
 
-### 2. File-count threshold (you decide)
+### 2. File-count hint threshold (you decide)
 
-When the number of changed files crosses the hint threshold (for example **more than 4**), Comet pauses for your decision. File count is a **tripwire for user choice**, not a hard escalation condition — more files does not equal a qualitative change.
+4 files is only a **scope-expansion hint threshold**, not a hard rule that forces automatic escalation — more files does not equal a qualitative change. If the fix exceeds this threshold without valid scope confirmation, Comet raises an escalation evaluation prompt (pause point 10) for you to decide whether to stay in hotfix.
 
 ### 3. Verification level (decided by scale)
 
 `comet state scale` only sets `verify_mode`; it does not gate the flow or trigger escalation.
 
-### The escalation decision (a pause point)
+### The escalation decision (pause point 10)
 
-When an escalation signal or the file-count threshold hits, Comet **pauses and lets you choose between two options** (you cannot escalate on your own, or decide on your own to continue):
+When an escalation signal or an unconfirmed file-count threshold hits, Comet **pauses and lets you choose between two options** (pause point 10; Comet cannot escalate on its own or decide on its own to continue):
 
 | Option | Result |
 | --- | --- |
 | **A. Continue hotfix** | You confirm the scope is contained; continue open → build → verify → archive |
 | **B. Escalate to full** | You decide deep design is needed |
 
-After you choose B, the Agent runs `comet state transition <name> preset-escalate` in the background (**do not hand-edit `.comet.yaml`**).
+After you choose B, the Agent runs the SDK escalation confirmation flow (`propose-escalation` / `decide-escalation`, or `comet state transition <name> preset-escalate` on the legacy Compat path) in the background (**do not hand-edit `comet-state.yaml` or `.comet.yaml`**).
 
-It sets `workflow: full` and `classic_profile: full` in one shot, rolls `phase` back to `design`, and clears `design_doc`; then it loads `/comet-design` to fill in the Design Doc. You can continue using the completed code, tasks, tests, and OpenSpec artifacts after adding the Design Doc. `preset-escalate` can only fire from a hotfix/tweak in `phase: build`; any other situation reports an error.
+It sets `workflow: full` in one shot, rolls `phase` back to `design`, and resets previous build/review configuration; then it loads `/comet-design` to fill in the Design Doc. You can continue using the completed code, tasks, tests, and OpenSpec artifacts after adding the Design Doc. Escalation can only fire from a hotfix/tweak in `phase: build`; any other situation reports an error.
 
 ## Continuous execution and mandatory stops
 
-Hotfix **runs a continuous automated flow** by default — once invoked, it advances automatically and does not pause in normal execution. But regardless of `auto_transition`, the following situations **must pause** for your confirmation:
+After receiving open approval to enter build, hotfix **runs a continuous automated flow** by default. Regardless of `auto_transition`, the following key points **must pause** for your explicit confirmation:
 
-1. An escalation signal or the file-count threshold hits.
-2. The verification phase reaches a verification-failure decision.
-3. Final archive and delivery confirmation (including the archive-locally-only option).
+1. When workspace isolation needs to be chosen (pause point 3: dirty workspace, branch conflict, or parallel work).
+2. Final confirmation of open-stage slim specs and fix scope (pause point 4, before entering build).
+3. When a major architecture escalation signal hits, or scope is unconfirmed and changes exceed the hint threshold (pause point 10).
+4. When verification fails and requires a decision (pause point 8).
+5. Final archive and remote branch delivery confirmation (pause point 9, including the archive-locally-only option).
 
 With `auto_transition: false`, execution degrades to manual per-phase advancement: it stops at every phase boundary and you run the next phase command yourself.
 
@@ -240,11 +245,11 @@ With `auto_transition: false`, execution degrades to manual per-phase advancemen
 - The bug is fixed and tests pass.
 - The change is archived.
 - If the spec changed, it is synced into the main spec.
-- Phase guards: the Agent runs `comet guard <name> build --apply` before build → verify, and `comet guard <name> verify --apply` before verify → archive.
+- Phase guards: the Agent completes build validation before build → verify (`complete-build` on SDK path, `comet guard <name> build --apply` on legacy Compat path) and runs `comet guard <name> verify --apply` (with `--report` and `--checks` on SDK path) before verify → archive.
 
 ### Recovery
 
-Hotfix is idempotent. After an interruption, resume with `/comet`; once the configuration enters Classic, the internal `/comet-classic` reads the `workflow` field of `.comet.yaml` and routes back to `/comet-hotfix` while the change is in `phase: build`. The Agent runs `comet state check <name> build --recover` in the background to load recovery context, and work continues from the first unfinished task in `tasks.md`.
+Hotfix is idempotent. After an interruption, resume with `/comet`; once the configuration enters Classic, the internal `/comet-classic` reads the `workflow` field of `comet-state.yaml` (legacy `.comet.yaml`) and routes back to `/comet-hotfix` while the change is in `phase: build`. The Agent runs `comet state check <name> build --recover` in the background to load recovery context, and work continues from the first unfinished task in `tasks.md`.
 
 ## Next steps
 
