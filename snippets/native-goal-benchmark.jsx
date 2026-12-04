@@ -1,5 +1,7 @@
 export const NativeGoalBenchmark = ({ language = 'zh' }) => {
   const t = (zh, en) => (language === 'en' ? en : zh);
+  // The surrounding region handles scrolling, so render a native table without Mintlify's wrapper.
+  const BenchmarkTable = 'table';
   const groups = [
     {
       id: 'workbuddy-code',
@@ -96,7 +98,7 @@ export const NativeGoalBenchmark = ({ language = 'zh' }) => {
             aria-labelledby="comet-native-benchmark-caption"
             tabIndex={0}
           >
-            <table className="comet-home__benchmark-table">
+            <BenchmarkTable className="comet-home__benchmark-table">
               <caption className="sr-only">
                 {t(
                   '相同模型下，Comet Native 与原生 Goal 在 WorkBuddy-Bench 和 SkillsBench 各难度的满分率、平均原始得分、pass@3、pass^3。',
@@ -219,7 +221,7 @@ export const NativeGoalBenchmark = ({ language = 'zh' }) => {
                   ))}
                 </tbody>
               ))}
-            </table>
+            </BenchmarkTable>
           </div>
         </div>
 
