@@ -5,7 +5,7 @@ description: 'Learn how Comet extracts and reuses Project Knowledge from reposit
 
 In a large repository, Agents spend tokens finding the directory structure, module dependencies, and coding conventions. Without that context, an Agent can miss related changes or encounter a problem the team has already resolved.
 
-**Project Knowledge enables Comet to capture verifiable architectural facts and engineering conventions**. As you execute requirements, complete reviews, and archive changes, Comet automatically extracts reusable patterns and recalls relevant content in future tasks, helping agents locate relevant entry points, complete affected scopes, and follow existing verification approaches.
+**Project Knowledge enables Comet to capture verifiable architectural facts and engineering conventions**. Comet deterministically extracts project structure and verification commands from source and documentation, and lets you or the Agent explicitly save reusable project lessons for on-demand recall in later tasks, helping agents locate relevant entry points, complete affected scopes, and follow existing verification approaches.
 
 <Tip>
   **Enabled by Default: Coexists with Repository Rules**
@@ -68,37 +68,39 @@ Project Policies capture conventions, constraints, and lessons learned from ever
 | `failure-resolution` | Defect resolutions verified with passing tests | If frontend assets expire, rebuild assets before running browser tests |
 
 <Info>
-  **Automated Policy Enforcement (`enforced`)**: When a policy is linked to concrete test or validation commands and executes successfully, it upgrades to the `enforced` state. In Native workflows, these commands automatically incorporate into the Verify phase, where automated checks enforce the policy.
+  **Policies with Verification Commands (`enforced`)**: When a rule or policy binds concrete test or validation commands that have executed successfully, those commands are delivered as verification policies for matching tasks so the Agent can check engineering constraints.
 </Info>
 
-## Project Memory: Verified Lessons Recorded Directly by Agents
+## Project Memory: Explicitly Saved Reusable Lessons
 
-Project Memory provides lightweight, file-based experience storage within the Project Knowledge system. During troubleshooting or implementation, the Agent can call `comet knowledge query` on demand to look up existing project lessons; once a fix is re-verified or a task passes verification, the Agent directly calls `comet knowledge remember` to record verified debugging or development lessons into the local cache:
+Project Memory provides lightweight, file-based experience storage within the Project Knowledge system. During troubleshooting or implementation, the Agent calls `comet knowledge query` on demand to look up existing project lessons; after verification passes, `comet knowledge remember` or Dashboard saves reusable lessons to local Markdown files:
 
 ```bash
-comet knowledge remember . --title "Clean build cache before compiling" --text "After changing protocol fields, run pnpm clean before building to prevent artifact hash mismatch" --type procedure --paths "packages/core"
+comet knowledge remember . --title "Clean build cache before compiling" --text "After changing protocol fields, run pnpm clean before building to prevent artifact hash mismatch" --type procedure --paths "packages/core" --evidence docs/build.md
 ```
 
 - `--type` supports `fact`, `decision`, `pattern`, `procedure`, `constraint`, and `failure-resolution` (defaults to `pattern`);
-- Reusing an existing title updates the original record without creating a duplicate.
-- Lessons persist in a local cached `MEMORY.md` index and standalone Markdown files without dirtying your Git working tree;
-- Context manifests prioritize relevant memory summaries, allowing the Agent to expand full texts on demand.
+- Lessons are written to `memory/<slug>.md` and indexed in `MEMORY.md` without dirtying your Git working tree;
+- Reusing an existing title updates the original entry without creating a duplicate;
+- When adding manual rules in Dashboard, you can also specify optional paths, operations, phases, and verification commands;
+- Removing a file-based entry with `comet knowledge forget . --memory <slug>` prevents it from being expanded later.
 
 ## Context Matching and Delivery Flow
 
 ```mermaid
 flowchart TD
-  S["1. Read Repository Sources (Code, Config, Docs)"] --> F["2. Check Record State & Verification Commands"]
+  S["1. Read Repository Sources (Code, Config, Docs, Project Memory)"] --> F["2. Check Record State, Phase & Operation"]
   F --> R["3. Hybrid Search & Ranking"]
   R --> C["4. Context Director Matching"]
-  C --> K["5. Provide Key Policies & Context Manifest"]
+  C --> K["5. Provide Matching Policies & Context Manifest"]
   K --> E["6. Agent Expands Details On Demand"]
   E --> A["7. Guide Active Coding & Verification"]
 ```
 
-1. **Candidate Filtering**: Filters memories by project, active file paths, workflow phases (e.g. Build or Verify), and operations;
-2. **Lightweight Manifest Injection**: Injects Context Manifest summaries by default to avoid large amounts of text occupying the context;
-3. **Source Reference Checking**: After source files are modified, recorded project knowledge and lessons remain available and are not automatically invalidated by file edits or cross-worktree lookups; when expanded, records show referenced paths and flag files missing from the current workspace so the Agent can verify against current code.
+1. **Conditional Filtering**: Filters rules by phase and operation first, then ranks by current project and path; when the target path is unknown, matching rules can appear as expandable summaries, and when a matching path is supplied, the body is delivered within budget;
+2. **Lookup Timeout & Partial Context**: Set the explicit task lookup timeout to 10–60 seconds in Project Settings (default 30 seconds). When a knowledge provider is slow, Comet returns completed project and personal memories first;
+3. **Source Reference Checking**: After source files are modified, recorded project knowledge and lessons remain available and are not automatically invalidated by file edits or cross-worktree lookups; when expanded, records show referenced paths and flag files missing from the current workspace so the Agent can verify against current code;
+4. **Incremental Local Corpus Indexing**: Local document lookup supports eligible files beyond the former 512-file limit and skips rereading unchanged sources on repeated lookups; `comet knowledge rebuild` traverses all eligible sources.
 
 ## Management and Inspection
 
@@ -112,9 +114,9 @@ comet dashboard
 
 Open **Project Knowledge**:
 
-Manually added entries appear as **Enabled** after you save them and are available to the Agent in the next matching task. Source paths and verification commands are optional.
+New manual rules are saved as Markdown with optional paths, operations, phases, and verification commands, and can be opened in **Project Memory** where they take effect in the next matching task. Existing SQLite records remain editable, and delivery history and performance metrics remain available.
 
-- **Categorized Browsing**: Inspect Project Models (topologies) and Project Policies (rules), verifying applicable paths and evidence sources;
+- **Categorized Browsing**: Inspect Project Models, Project Policies, and Project Memory, verifying applicable paths, evidence sources, and delivery counts, timestamps, and reasons;
 - **Interactive Retrieval Simulation**: Enter a task description (e.g. "Refactor user authentication") to preview matched knowledge cards, ranking scores, and specific `whyApplied` rationales;
 - **Edit and Rebuild Online**: Edit records directly, deprecate outdated entries, or rebuild the local full-text search index with one click.
 
@@ -134,7 +136,11 @@ comet knowledge list . --state proven
 # Manually add a verified lesson
 comet knowledge remember . --title "Always run unit tests via pnpm" --text "Due to monorepo symlinks, tests must be run via pnpm test" --type constraint
 
-# Correct, forget, or rebuild index
+# Expand a project memory entry
+comet task . --task "Modify auth module" --path src/auth --operation edit --phase build --session <id> --expand-context "project-memory:<slug>" --json
+
+# Forget a file-based lesson, or correct/forget SQLite records and rebuild index
+comet knowledge forget . --memory <slug>
 comet knowledge correct . --id <record-id> --text "Updated explanation"
 comet knowledge forget . --id <record-id>
 comet knowledge rebuild .

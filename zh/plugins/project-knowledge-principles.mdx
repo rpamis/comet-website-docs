@@ -5,7 +5,7 @@ description: '理解 Project Knowledge 如何建立结构化的基础项目模�
 
 如何开启、配置与常用命令见[项目知识](/zh/plugins/project-rules)；本页说明项目知识如何从项目证据建立记录、核对来源并提供给任务。
 
-Project Knowledge 使用两类输入建立项目理解：一类是 manifest、配置、目录结构和指定文档等基础项目来源；另一类是 Review、验证、故障复验、Change Archive 和应用结果等任务执行事件。
+Project Knowledge 使用两类输入建立项目理解：一类是 manifest、配置、目录结构、源码、文档和已执行验证等项目来源；另一类是用户或 Agent 显式保存的项目经验（写入 `memory/<slug>.md` 与索引 `MEMORY.md`）。
 
 系统只将有来源、有适用范围并且对后续任务有帮助的内容保存为 Project Knowledge Record。它不接管用户编写的 Rule，也不生成覆盖整个仓库的项目 Wiki。
 
@@ -15,7 +15,7 @@ Project Knowledge 使用两类输入建立项目理解：一类是 manifest、�
 | -------------------------------- | -------------------------------------------------- |
 | Corpus（项目语料）               | 定义可以拆分、索引和检索的 Markdown 来源集合       |
 | Project Model Builder            | 从可直接核对的项目结构信息中生成目录结构、事实和依赖记录 |
-| Project Policy Learner           | 从已接受决策、验证结果和故障处理记录中提炼项目策略 |
+| Project Memory（项目记忆文件层） | 保存显式写入的 `memory/<slug>.md` 经验与 `MEMORY.md` 索引 |
 | Project Knowledge Record         | 保存正文、作用域、来源、验证方式、关系和生命周期   |
 | Project Knowledge Provider       | 提供 Local 或 Remote 的统一保存与查询接口          |
 | Context Director（上下文调度器） | 根据当前任务执行第二层筛选和上下文预算控制         |
@@ -25,14 +25,11 @@ Project Knowledge 使用两类输入建立项目理解：一类是 manifest、�
 
 ```mermaid
 flowchart TD
-  S["1. 读取基础项目来源"] --> M["2. 建立有限的 Project Model"]
-  M --> E["3. 接收任务执行事件"]
-  E --> L["4. 提炼可复用的 Model 或 Policy"]
-  L --> P["5. 写入 Project Knowledge Provider"]
-  P --> Q["6. 核对记录状态并检索"]
-  Q --> D["7. 匹配任务并提供上下文"]
-  D --> F["8. 记录实际应用结果"]
-  F -. 继续校准 .-> E
+  S["1. 读取基础项目来源与项目记忆"] --> M["2. 确定性提取 Model 与验证策略"]
+  M --> P["3. 写入 Local / Remote 存储"]
+  P --> Q["4. 核对记录状态并混合检索"]
+  Q --> D["5. 匹配任务并提供上下文"]
+  D --> E["6. 按需展开、纠正或遗忘"]
 ```
 
 数据链中的三类对象承担不同职责：
@@ -84,19 +81,14 @@ Project Model 只保存可以确定提取的结构信息：
 
 按固定规则提取的 Project Model 可以直接进入 `proven`（已确认）状态，并保留来源路径供任务使用前核对。它由结构化知识记录组成，不生成目录式或章节式的完整项目 Wiki。
 
-### Project Policy Learner
+### Project Memory 与手动规则
 
-Project Policy Learner 在任务执行过程中提取与更新工程经验：
+项目经验与手动规则采用显式保存：
 
-| 事件                     | 可以形成的策略                                   |
-| ------------------------ | ------------------------------------------------ |
-| Review 结论已接受并处理  | `decision` 或 `constraint`                       |
-| 故障已完成根因分析与复验 | `failure-resolution`                             |
-| 验证已成功执行           | 将实际执行过的命令记录为验证依据（verification） |
-| Change 已归档            | 最终 decision、pattern、procedure 和废弃项       |
-| Context outcome          | 强化、改写或替代 `trial` Policy                  |
-
-需要归纳总结的经验默认交给当前 Agent 评审，使用方式见[项目知识](/zh/plugins/project-rules#管理与排查入口)。新提炼的策略先进入 `trial`（试用）状态，成功帮助后续任务后再晋升为 `proven`；刷新来源不会代替实际应用验证。
+- **CLI 写入**：使用 `comet knowledge remember` 保存可复用经验，写入 `memory/<slug>.md` 与 `MEMORY.md`；同一标题默认更新原条目，使用 `comet knowledge forget --memory <slug>` 移除后将无法再展开。
+- **Dashboard 新增**：在 Dashboard 新增的手动规则同样以 Markdown 保存，可配置适用路径、操作、阶段和验证命令，并在 **项目记忆** 中打开。
+- **确定性验证提取**：已执行并验证成功的项目命令仍会按固定规则提取为策略记录；Native SDK 自动归档时会记录已完成的归档与变更 Spec 证据，并提示复核相关项目知识，不会自动改写已有知识。
+- **旧记录兼容**：SQLite 中保留的已有手动记录、确定性项目记录和历史 `trial` 条目继续可读（`trial` 按有效条目处理），并支持继续纠正或标记为 `superseded`。
 
 ## Record：可追溯知识单元
 
@@ -113,10 +105,10 @@ Project Knowledge Record（项目知识记录）至少包含以下信息：
 | `sources` 与 `sourcePaths`             | 指向项目相对来源路径与 anchor（位置锚点）      |
 | verification                           | 连接实际项目命令和预期结果                     |
 | authority                              | 区分 automatic、user 和 repository             |
-| lifecycle                              | 表示 `trial / proven / enforced / superseded`  |
-| application statistics                 | 记录使用次数以及成功、忽略、纠正和失败结果     |
+| lifecycle                              | 表示 `proven / enforced / superseded`（旧 `trial` 记录按有效条目读取） |
+| delivery statistics                    | 记录实际交付次数、时间、提供方式与匹配原因     |
 
-系统按内容判断多条记录是否指向同一件事：内容更新会生成新版本并保留与旧版本的关系，减少近义重复。用户明确纠正的正文具有更高权威，自动提炼只能补充证据或形成待确认版本。
+系统按内容判断多条记录是否指向同一件事：内容更新会生成新版本并保留与旧版本的关系，减少近义重复。用户明确纠正的正文具有更高权威，不会在后台被自动改写。
 
 ## Policy Compiler：策略激活
 
@@ -146,10 +138,10 @@ project / path / operation / phase / type / state 过滤
   → FTS section 候选
   → 受范围限制的 ripgrep 精确匹配与变化文件补充
   → 受控关系扩展
-  → 记录状态与 application feedback 排序
+  → 记录状态与匹配度排序
 ```
 
-SQLite FTS5 提供 section 级全文索引和排序；在 Markdown 语料中保留受范围限制的 ripgrep 精确匹配、变化文件补充和故障回退能力。SQLite 索引损坏、锁冲突或 FTS 不可用时，系统可以重建索引，或在限定范围内直接搜索 Markdown。
+SQLite FTS5 提供 section 级全文索引和排序；在 Markdown 语料中保留受范围限制的 ripgrep 精确匹配、变化文件补充和故障回退能力。Local Provider 支持超出 512 个文件的合规文档语料：常规查询限时增量刷新，跳过未变更的源文件；全量重建（`comet knowledge rebuild`）遍历所有合规来源，并在交付时复核当前正文。SQLite 索引损坏、锁冲突或 FTS 不可用时，系统可以重建索引，或在限定范围内直接搜索 Markdown。
 
 混合检索同时覆盖语义召回和精确匹配两条路径，减少大范围的搜索，并提高完整修改范围的覆盖率。
 
@@ -170,12 +162,12 @@ Provider 查询返回候选集合。Context Director 再执行第二层选择：
 
 - 过滤与当前 project、path、task、operation、phase 不匹配的候选；
 - 排除 `superseded`；
-- 将 `proven` 和 `enforced` 排在 `trial` 之前；
-- 将 repository 级来源和用户明确给出的记录排在自动推断之前；
-- 提高具体范围和最近成功应用内容的排序；
-- 降低被纠正或参与失败内容的排序。
+- 将 `enforced` 和 `proven` 优先排在前面（旧 `trial` 记录按有效条目参与匹配）；
+- 将 repository 级来源和用户明确给出的记录排在前面；
+- 提高具体范围和精确路径匹配内容的排序；
+- 文件型手动规则先按阶段和操作选择：目标路径未知时提供相关摘要，提供匹配路径后在预算内提供正文。
 
-少量关键 Project Policy 可以完整提供。Project Model、`trial` Policy、长 Procedure 和 evidence 通常进入 Context Manifest。
+少量关键 Project Policy 可以完整提供。Project Model、长 Procedure 和 evidence 通常进入 Context Manifest。
 
 Manifest 使用稳定 ID，并携带：
 
@@ -185,7 +177,7 @@ Manifest 使用稳定 ID，并携带：
 - `whyApplied`；
 - application ID。
 
-Agent 通过 `expand` 获取完整正文、来源和 verification。单次字符预算只限制当前任务注入的内容，不限制 Provider 的记录总量。
+Agent 使用同一任务、阶段、操作、路径和会话参数通过 `expand` 获取完整正文、来源和 verification。单次字符预算只限制当前任务注入的内容，不限制 Provider 的记录总量。显式任务查询超时可在项目设置中配置为 10–60 秒（默认 30 秒）；达到检索超时预算时，系统会保留先完成的项目记忆与个人记忆并输出部分上下文，不阻塞当前任务。
 
 ## 主工作区与 linked worktree
 
@@ -242,11 +234,10 @@ knowledge:
 
 | 失败位置       | 产品行为                                            |
 | -------------- | --------------------------------------------------- |
-| 查询或检索     | 当前任务继续，不提供失败内容                        |
+| 查询或检索     | 超过检索超时时保留已完成部分；检索失败时当前任务继续，不提供失败内容 |
 | 关联源文件缺失或不可读 | 保留记录继续可用，展开时标出缺失路径供 Agent 结合当前代码核对（仅 `superseded` 或 `enforced` 验证命令不存在时停止提供） |
 | FTS 索引损坏   | 重建索引或使用有限 ripgrep                          |
-| 后台学习       | 保留 Journal，允许稍后重放                          |
 | 纠正或废弃     | 返回实际错误并保持原状态                            |
-| 插件停用或卸载 | 停止学习、查询、策略验证、SQLite 访问和 Remote 请求 |
+| 插件停用或卸载 | 停止查询、策略验证、SQLite 访问和 Remote 请求       |
 
 返回[项目知识](/zh/plugins/project-rules)，或继续阅读[Agent Learning Loop](/zh/plugins/agent-learning-loop)。

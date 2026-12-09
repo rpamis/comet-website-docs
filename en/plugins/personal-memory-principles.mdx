@@ -1,11 +1,11 @@
 ---
-title: "Principles of Personal Memory: From User Signals to Task Context"
-description: "Understand the recording model, formation paths, task matching, progressive context, and correction and forgetting mechanisms of Personal Memory."
+title: "Principles of Personal Memory: From Explicit Saving to Task Context"
+description: "Understand the recording model, write paths, task matching, progressive context, and correction and forgetting mechanisms of Personal Memory."
 ---
 
-For setup, configuration, and everyday commands, see [Personal Memory](/en/plugins/personal-memory). This page explains the internal mechanisms: the record model, formation paths, task matching, and how correction and forgetting work.
+For setup, configuration, and everyday commands, see [Personal Memory](/en/plugins/personal-memory). This page explains the internal mechanisms: the record model, write paths, task matching, and how correction and forgetting work.
 
-Personal Memory turns the long-term requirements you state explicitly and the collaboration experiences that can be reused into normalized records. Each record keeps its owner, scope, applicable conditions, source, and lifecycle, and the system only provides it in related tasks.
+Personal Memory turns the long-term requirements you state explicitly and the collaboration experiences confirmed as reusable into normalized records. Each record keeps its owner, scope, applicable conditions, source, and lifecycle, and the system only provides it in related tasks.
 
 This design satisfies four product requirements at once: records are traceable, content is correctable, context has boundaries, and a plugin failure never blocks the current work.
 
@@ -13,9 +13,7 @@ This design satisfies four product requirements at once: records are traceable, 
 
 | Component | Responsibility |
 | --- | --- |
-| Experience Journal | Appends user signals, task results, and application feedback; supports deduplication and failure replay |
-| Reflection | Identifies preferences, policies, or experiences with long-term value from structured events |
-| Consolidation | Merges near-duplicate records, adds evidence, tightens scope, and retires invalid versions |
+| Experience Journal | Records workflow completion outcomes and actual delivery events; supports deduplication and tracking |
 | Personal Memory Provider | Saves and queries normalized Personal Memory; provides one contract for Local and Remote |
 | Context Director | Filters, ranks, and controls the injected context for the current task |
 | Context Manifest | Provides summaries, application reasons, and stable IDs so the Agent can expand full content on demand |
@@ -32,136 +30,100 @@ A Personal Memory Record is made of its content and its governance information:
 | `memoryType` | Distinguishes Core Profile, Collaboration Policy, and Personal Episode |
 | `memoryClass` | Marks user facts, user preferences, collaboration habits, or personal project conventions |
 | selectors | Limit the applicable paths, tasks, operations, and phases |
-| `authority` | Distinguishes what you set explicitly from what the system inferred |
 | evidence | Keeps the minimum evidence needed to form or correct a record |
-| lifecycle | Represents `trial`, `proven`, or `superseded` |
-| application | Records the most recent application reason and its actual result |
+| lifecycle | Represents `proven` or `superseded` (legacy `trial` records are read as active) |
+| application | Records the most recent application reason and delivery details |
 
-The Provider stores the structured state that Comet maintains automatically, shared by the CLI, Dashboard, Skill, and Hook. The user-readable Markdown is for viewing and management, and it can also be used to rebuild state after index corruption.
+The Provider stores the structured state that Comet maintains automatically, shared by the CLI, Dashboard, Skill, and Hook. The Local Provider reads and writes `profile.md`, `projects/<project-key>.md`, and local state, supporting manual Markdown edits and index rebuilds after corruption.
 
-## Record formation paths
+## Writing and maintaining records
 
-### Set explicitly by you
+When you state a long-term preference or confirm a reusable collaboration habit after a task, check for existing matches with `comet memory retrieve`, then save with `comet memory remember` or Dashboard. New entries are saved directly as active and take effect in the next matching task.
 
-A long-term preference, correction, or forgetting that you initiate is written to the Experience Journal as a user signal (`user.signal`) and takes effect synchronously under fixed rules.
+One-off phrasing like "don't commit this time" constrains only the current task and is not written to long-term memory. Completing a workflow with `comet task --complete` writes the outcome to the Experience Journal and prints two reminders to save reusable preferences or lessons.
 
-A clear long-term requirement can go straight to `proven`, because the current user is the authoritative source for this kind of content. The system also recognizes one-off phrasing such as "don't commit this time"; that requirement keeps constraining the current task but is not written to long-term memory.
+## Responsibilities of the Experience Journal
 
-### Inferred candidates from the system
+The Experience Journal is an append-only event log with two responsibilities:
 
-Task completion, verification, Review, and context-application results can form inferred candidates. Reflection converts the related Personal Episodes into Learning Deltas (memory change instructions):
+1. Recording workflow completion outcomes and actual task-context delivery events;
+2. Retaining recent delivery timestamps, modes, and session tracking details for Dashboard.
 
-| Operation | Meaning |
-| --- | --- |
-| `create` | Create a new record |
-| `update` | Add evidence or tighten the scope of an existing record |
-| `supersede` | Retire conflicting or invalid old records |
-| `forget` | Execute a forgetting you explicitly requested |
-| `noop` | Evidence is insufficient; no long-term content is formed |
-
-Consolidation merges near-duplicate records, keeps the more specific selectors (applicable conditions), and attaches new evidence to existing records. System-inferred content starts in `trial`. The first observation creates a candidate only; confirming long-term memory requires independent repeated evidence, counted across different changes for project scope or different projects for global scope. Actual usage feedback is recorded separately. Explicit long-term user settings do not wait for inference.
-
-## What the Experience Journal does
-
-The Experience Journal is an append-only, replayable machine event log with three responsibilities:
-
-1. Deduplicate with stable `eventId`s so retries do not produce repeated learning.
-2. Correlate events from recovery, re-verification, and cross-session continuation with `episodeId`.
-3. Keep the replay capability after a background Reflection failure, without blocking the current workflow.
-
-The Journal stores structured context and evidence references, not full transcripts, full diffs, raw logs, or hidden reasoning. Old Personal Episodes that finished Consolidation can be compressed; records still in use keep the necessary evidence chain.
+The Journal stores only structured context and evidence references, never full transcripts, full diffs, raw logs, or hidden reasoning.
 
 ## Task matching
 
-The Provider first returns the available candidates, and Context Director then runs layered matching against the current request:
+The Provider returns available candidates first, and Context Director performs layered matching on the current request:
 
 ```text
 project → path → task → operation → phase
 ```
 
-Ranking also considers the following:
+Ranking considers these factors:
 
-- `proven` outranks `trial`.
-- What you set explicitly outranks what the system inferred.
-- Precise project and path selectors outrank broad global content.
-- A recent successful application improves later ranking.
-- A correction, or taking part in a failure, lowers ranking and triggers a later Reflection.
-- `superseded` records never enter task context.
+- Exact project and path selectors rank higher than broad global entries;
+- Recently delivered and confirmed items rank higher;
+- `superseded` records never enter task context;
+- Existing `trial` records are read and matched as active.
 
-Your current requirements, system constraints, and project policies always have higher priority. Personal Memory only provides collaboration context; it never changes the system permission boundaries.
+Current user requirements, system constraints, and project policies always take higher priority. Personal Memory provides collaboration context only and never changes system permission boundaries.
 
 ## Progressive context
 
-Comet controls how much context gets injected by providing it in layers:
+Comet controls the size of injected context through layered delivery:
 
-1. Key Core Profile entries can enter the context in full.
-2. A few directly related, stable Collaboration Policies can enter in full.
-3. Other relevant candidates enter the Context Manifest first.
-4. The Agent expands the content, source, and verification it needs by stable ID.
+1. Key Core Profile entries can enter context in full;
+2. A small set of directly relevant Collaboration Policies can enter context in full;
+3. Other relevant candidates enter the Context Manifest first;
+4. The Agent expands the full body, sources, and verification details by stable ID using the same task, phase, path, and session parameters.
 
-The Context Manifest is a slim index. For each candidate it provides a title, summary, stable ID, and `whyApplied`. `whyApplied` comes from the real match conditions, such as "the current project matches", "the current path matches", "you set this explicitly", or "it was applied successfully recently".
+The Context Manifest is a compact index. It gives each candidate a title, summary, stable ID, and `whyApplied`, derived from actual matching conditions such as "Current project matched", "Current path matched", or "Explicitly set by user".
 
-The character budget limits only the content injected in one task. A saved record shows up in the context or the Manifest only when it hits the current conditions.
+When path, operation, or phase changes, the same session re-selects context without resending unchanged items. Character limits bound only the body injected in a single task; when a task lookup reaches its timeout budget, Comet preserves completed personal memories and returns partial context.
 
-## Application feedback
+## Correction, forgetting, and sync
 
-When Context Director provides a record, it creates an application record. After the task, one of these results can be written:
+When content changes, updating via `comet memory correct` or Dashboard creates a new version and marks the old version as `superseded`.
 
-| Result | Later effect |
-| --- | --- |
-| `used-successfully` | Raises reuse strength; a `trial` can be promoted |
-| `ignored` | Affects ranking slightly; does not judge the content wrong |
-| `overridden` | Records that the content was overridden by a higher-priority requirement this time |
-| `corrected` | Triggers a correction or replacement |
-| `contributed-to-failure` | Lowers reuse strength and triggers re-distillation |
+Forgetting writes a tombstone marker stored separately from the lifecycle so withdrawn content does not reappear after sync or replay. `forget` keeps rollback capability by default via `comet memory rollback`; pass `--permanent` for permanent deletion.
 
-The retrieval hit rate measures relevance; application results measure real task value. Both kinds of information drive later ranking and the lifecycle.
-
-## Correction, forgetting, and replay
-
-A correction creates an updated normalized record and marks the conflicting old version `superseded`. System-inferred content can never overwrite content you set explicitly.
-
-Forgetting writes a tombstone. The tombstone is stored separately from the lifecycle, so replaying historical events can still recognize content you already withdrew.
-
-`forget` keeps the rollback capability by default; `--permanent` performs a permanent deletion. When an explicit operation fails, the Provider keeps the original state and returns the actual error.
+You can configure a dedicated private Git repository with `comet memory remote . --set <url>`; `comet memory sync` performs Git sync only.
 
 ## Local and Remote Providers
 
-Personal Memory uses the same read/write interface (status check `status`, query `query`, and write `apply`) for both local and remote storage, so switching storage backends does not affect daily CLI commands or Dashboard workflows.
+Personal Memory uses the same read/write contract (`status`, `query`, and `apply`) for both local and remote storage, so switching storage does not change everyday commands or Dashboard actions.
 
 ### Local Provider
 
-- Keeps a user-readable `profile.md` and project records.
-- The machine index can be rebuilt after an upgrade or corruption.
-- Identifies the same repository with a stable repository identity.
-- The main workspace and linked worktrees share project-scoped Personal Memory.
+- Reads and writes `profile.md`, `projects/<project-key>.md`, and local state;
+- Machine indexes can be rebuilt after upgrades or corruption;
+- Uses a stable repository identity to identify the same repository;
+- Main worktrees and linked worktrees share project-scoped Personal Memory;
 - Different repositories are isolated from each other.
 
 ### Remote Provider
 
-- Uses the same versioned Provider contract as Local.
-- Tokens are supplied through environment variables only.
-- Once Remote is enabled, Local is no longer read at the same time.
-- A Remote failure returns the actual state and does not read Local data.
+- Uses the same v1 Provider contract as Local;
+- Tokens are provided through environment variables only;
+- When Remote is enabled, Local is no longer read in parallel;
+- When Remote fails, it returns the actual error reason without falling back to Local data.
 
-Project configuration can control automatic learning and task retrieval separately:
+Project configuration in `.comet/config.yaml` controls automatic retrieval for tasks:
 
 ```yaml
 memory:
-  learning: true
   retrieval: true
 ```
 
-Turning off `learning` stops new records from forming and keeps existing data. Turning off `retrieval` stops memory from being provided to tasks, while the Dashboard and explicit management operations stay available.
+Setting `false` (or running `comet memory pause . --retrieval`) pauses automatic memory delivery to tasks while keeping Dashboard and explicit CLI management available; run `comet memory pause . --retrieval resume` to resume.
 
 ## Failure isolation
 
-| Where it fails | Product behavior |
+| Failure point | Product behavior |
 | --- | --- |
-| Explicit add, correct, forget, or rollback | Returns the actual error and keeps the original state |
-| Journal background processing | Records the diagnostic and keeps the replay capability |
-| Semantic Reflection | Explicit user signals take effect immediately under fixed rules; inference tasks are deferred |
-| Task retrieval | The current workflow continues and no failed content is provided |
-| Personal Memory plugin disabled | Learning and retrieval stop; other workflows and Project Knowledge continue |
+| Explicit add, correct, forget, or rollback | Returns the actual error and preserves the existing state |
+| Sync or remote request failure | Returns the actual error reason without falling back to local private data |
+| Task retrieval or timeout | Preserves completed items or continues the current workflow |
+| Personal Memory plugin disabled | Stops task retrieval while other workflows and Project Knowledge continue |
 
-Return to [Personal Memory](/en/plugins/personal-memory), or continue with [Agent Learning Loop](/en/plugins/agent-learning-loop).
+Return to [Personal Memory](/en/plugins/personal-memory), or continue reading [Agent Learning Loop](/en/plugins/agent-learning-loop).
