@@ -43,7 +43,7 @@ test(`${locale} footer keeps navigation and community popovers usable across wid
               assert.ok(Math.abs(bounds.y + bounds.height / 2 - (row.y + row.height / 2)) <= 1.5, 'Honor badge must align with the corresponding brand row');
             }
             if (previousBadgeBottom !== undefined) {
-              assert.ok(bounds.y - previousBadgeBottom >= 8, 'Honor badges must have visible space between them');
+              assert.ok(bounds.y - previousBadgeBottom >= 16, 'Honor badges must have at least 16px of visible space between them');
             }
             previousBadgeBottom = bounds.y + bounds.height;
           }
