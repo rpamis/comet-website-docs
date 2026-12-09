@@ -1,26 +1,27 @@
 ---
 title: "Agent Learning Loop"
-description: "Learn how Comet turns user feedback, task results, and project evidence into traceable, correctable Personal Memory and Project Knowledge that is provided on demand."
+description: "Learn how Comet manages explicitly saved Personal Memory and Project Knowledge and provides them on demand to later tasks."
 ---
 
-Agent Learning Loop is Comet's learning mechanism for Personal Memory and Project Knowledge. It turns user feedback, task results, and project evidence into reusable context and provides it to the Agent in later tasks as needed.
+Agent Learning Loop is Comet's context management and delivery mechanism for Personal Memory and Project Knowledge. It organizes explicitly saved user or Agent experiences, workflow outcomes, and verifiable project evidence into reusable context and delivers it on demand in later tasks.
 
 The two kinds of plugins store different content:
 
 - **Personal Memory** keeps your language, expression, and collaboration preferences.
 - **Project Knowledge** keeps project structure, design rationale, change relationships, and verified engineering experience.
 
-![Personal Memory stores your profile, collaboration policies, and personal episodes. Project Knowledge stores project topology, facts, dependencies, and evidence. Together they form progressive context that Agent Learning Loop keeps adjusting.](/img/rc1-highlights-v2/04-memory-and-knowledge-landscape-en.png)
+![Personal Memory stores your profile, collaboration policies, and personal episodes. Project Knowledge stores project topology, facts, dependencies, and evidence. Together they form progressive context.](/img/rc1-highlights-v2/04-memory-and-knowledge-landscape-en.png)
 
 ## How common scenarios are handled
 
 | Scenario | Handling |
 | --- | --- |
-| You explicitly ask to keep a preference long term | Save it as Personal Memory and record its owner and scope |
-| Review or verification confirms a project pattern | Save a project record with its source and re-verification state |
+| You explicitly ask to keep a preference long term | Save it as Personal Memory via `comet memory remember` or Dashboard; it takes effect directly in the next matching task |
+| Troubleshooting or verification confirms a project lesson | Save it as Project Memory via `comet knowledge remember` or Dashboard into local Markdown files |
 | A source file changes | Keep related project records available; when expanded, show source paths and flag files missing in the current worktree so the Agent can verify against current code |
 | A candidate is long | Provide the Context Manifest first and expand by record ID when needed |
-| Plugin processing fails | Keep the current task, record the failure, and allow a later replay |
+| A knowledge provider is slow | Keep completed personal and project memories within the project lookup timeout and return partial context without blocking the task |
+| Plugin processing fails | Keep the current task, record diagnostics, and continue the workflow |
 
 Comet's goal is a better starting point for the Agent. The current code, configuration, tests, and Runtime state remain the direct basis when you execute a task.
 
@@ -31,12 +32,12 @@ Mainstream coding agents typically add cross-session context from three directio
 | Capability | Representative approach | Problem it solves | Boundary |
 | --- | --- | --- | --- |
 | Project instructions | Rule carriers supported by each platform, such as Codex `AGENTS.md`, Claude Code `CLAUDE.md`, and Cursor Rules | Keep providing the behavioral requirements the team wrote down explicitly | Relies on manual maintenance; natural-language instructions cannot be automatically enforced by code |
-| Automatic memory | Claude Code Auto Memory, earlier Cursor Memories schemes, GitHub Copilot Memory | Keep user preferences and historical collaboration information | Needs a clear owner, scope, correction path, and invalidation conditions |
+| Personal memory | Claude Code Auto Memory, Cursor Memories, GitHub Copilot Memory | Keep user preferences and historical collaboration information | Needs a clear owner, scope, correction path, and invalidation conditions |
 | Project knowledge | Qoder Knowledge Engine, code indexes, and repository knowledge layers | Understand project structure, engineering conventions, and cross-file relationships | Search results must be verified back against the current repository |
 
-[Claude Code](https://code.claude.com/docs/en/memory) separates the hand-maintained `CLAUDE.md` from automatically formed memory; [GitHub Copilot Memory](https://docs.github.com/en/copilot/concepts/agents/copilot-memory) separates repository facts from user preferences; [Cursor Rules](https://cursor.com/docs/rules) controls instruction loading by path and relevance; [Qoder Knowledge Engine](https://qoder.com/en/blog/qoder-knowledge-engine) organizes project understanding into an agent-facing knowledge layer.
+[Claude Code](https://code.claude.com/docs/en/memory) separates the hand-maintained `CLAUDE.md` from memory files; [GitHub Copilot Memory](https://docs.github.com/en/copilot/concepts/agents/copilot-memory) separates repository facts from user preferences; [Cursor Rules](https://cursor.com/docs/rules) controls instruction loading by path and relevance; [Qoder Knowledge Engine](https://qoder.com/en/blog/qoder-knowledge-engine) organizes project understanding into an agent-facing knowledge layer.
 
-Each long-lived record keeps an owner, source, scope, source status, and application result, so you can view, correct, and trace why a record entered a task.
+Each long-lived record keeps an owner, source, scope, source status, and delivery history so you can view, correct, and trace why a record entered a task.
 
 ## Responsibility layers
 
@@ -53,101 +54,74 @@ Each long-lived record keeps an owner, source, scope, source status, and applica
 
 | Concept | Product meaning |
 | --- | --- |
-| Experience | A compact record of one piece of user feedback, task result, or verification result |
-| Reflection | Identifying conclusions of long-term value from experience records |
-| Consolidation | Merging similar content, adding evidence, and retiring invalid records |
+| Experience Journal | Records workflow completion outcomes and delivery events, and prints reminders to save reusable memories on completion |
 | Provider | The unified interface that saves and queries Personal Memory or Project Knowledge |
-| Context Director | Selecting relevant content based on the current project, path, task, and phase |
-| Context Manifest | A slim index of summaries, application reasons, and stable IDs that supports expanding details on demand |
+| Context Director | Selects relevant content based on the current project, path, operation, phase, and task |
+| Context Manifest | A compact index containing summaries, application reasons, and stable IDs for on-demand expansion |
 
-## From experience to task context
+## From saving to task context
 
 ```mermaid
-flowchart TD
-  E["1. Record experience<br/>feedback, verification, Review, Archive"] --> R["2. Distill and consolidate<br/>Reflection + Consolidation"]
-  R --> M["Personal Memory<br/>collaboration preferences and personal experiences"]
-  R --> K["Project Knowledge<br/>structure, decisions, engineering experience"]
-  M --> D["3. Match the current task<br/>Context Director"]
-  K --> D
-  D --> A["4. Provide relevant content<br/>key text + Context Manifest"]
-  A --> F["5. Record the application result<br/>success, ignored, overridden, corrected, or failure"]
-  F -. keep calibrating .-> E
+flowchart LR
+  Confirm["1. Confirm and save<br/>remember / Dashboard / deterministic extraction"] --> Store["2. Write to storage<br/>Markdown / SQLite / Remote"]
+  Store --> Director["3. Match current task<br/>Context Director"]
+  Director --> Deliver["4. Provide relevant content<br/>In-budget body + Context Manifest"]
+  Deliver --> Expand["5. Expand or update on demand<br/>expand-context / correct / forget"]
 ```
 
-### 1. Record experiences with a clear scope
+### 1. Explicit saving and deterministic extraction
 
-Classic, Native, Hotfix, and Tweak hand structured events to the same learning channel. Valid signals include:
+Personal preferences and project lessons are saved explicitly and take effect in the next matching task:
 
-- An explicit request to remember, correct, or forget;
-- The actual result after a task completes;
-- A verification that succeeded or failed;
-- Processed Review conclusions;
-- Faults whose root cause was confirmed, fixed, and re-verified;
-- The final decisions after a change is archived;
-- The result after a piece of context was applied.
+- **Personal Memory**: Preferences saved with `comet memory remember` or Dashboard are written to `profile.md`, `projects/<project-key>.md`, or a Remote Provider.
+- **Project Memory**: Manual rules added with `comet knowledge remember` or Dashboard are written to `memory/<slug>.md` and indexed in `MEMORY.md`, with optional paths, operations, phases, and verification commands.
+- **Project model and verification policies**: Comet deterministically indexes and extracts project structure and executed verification commands from repository source, docs, and workflow evidence into SQLite or a Remote Provider.
 
-An Experience keeps only the context, action summary, result, and evidence references. Full conversations, full diffs, raw logs, tool output, and hidden reasoning never enter long-term records.
+When completing a workflow with `comet task --complete`, Comet records the outcome in the Experience Journal and prints two reminders to save reusable personal preferences or project lessons. Skip saving if there is nothing reusable.
 
-### 2. Distill reusable conclusions
+### 2. Matching the current task
 
-Explicit long-term requests take effect through fixed rules right away. For example, after you say "answer in Chinese by default from now on", Personal Memory can apply it immediately.
+Context Director filters candidates by current project, path, task, operation, and phase. Key profile entries and directly matched records are delivered in full within the character budget, while other relevant items enter the Context Manifest.
 
-Experiences that need semantic induction are processed by Reflection in the background. For example, when a Review confirms that a certain type of change must also update the registry, the system checks whether the conclusion was accepted, whether the change was completed, and whether verification passed, and only then decides whether to form a project policy.
+Each Manifest item carries a stable ID, title, source type, and `whyApplied` explaining which task condition matched. When the Agent needs the full body, sources, or verification steps, it expands the entry by ID using the same task, path, operation, phase, and session parameters.
 
-Consolidation merges similar content, adds new evidence, tightens the scope, and keeps invalid records out of later tasks.
+You can set the explicit task lookup timeout in Project Settings to 10–60 seconds (default 30 seconds). When the timeout is reached, Comet preserves completed personal and project memories and returns partial context without blocking the task.
 
-### 3. Match the current task
+### 3. Reviewing delivery and maintaining records
 
-Context Director filters candidates by the current project, path, task, operation, and phase. Key profiles and a few verified policies can be provided in full; other relevant content enters the Context Manifest.
+Comet records delivery counts, timestamps, and delivery modes for inspection in Dashboard. When content changes or becomes outdated, update or remove it directly via `correct`, `forget`, or `rollback` without relying on background inference or trial promotion.
 
-Each Manifest item contains a stable ID, title, source type, and `whyApplied`. `whyApplied` states which concrete condition the content matched in the current task. When the Agent needs the full text, source, or verification method, it expands the item by stable ID.
+## Lifecycle and forgetting protection
 
-### 4. Record application results
-
-After content enters a task, the Agent can report these results:
-
-| Result | Meaning |
-| --- | --- |
-| `used-successfully` | The content helped complete the task |
-| `ignored` | The content was provided but not used this time |
-| `overridden` | The content was overridden by a higher-priority requirement |
-| `corrected` | The content needs correction or replacement |
-| `contributed-to-failure` | The content took part in causing a failure |
-
-Application results affect later ranking, status promotion, content rewriting, or replacement. Delivery does not establish adoption: `comet task` feedback can include `--decision`, `--verification`, and `--verification-result passed|failed` alongside `--application` and `--outcome` to record the actual decision, verification command, and result. The Dashboard displays this evidence separately from delivery records.
-
-## Evidence and lifecycle
-
-Automatically formed content must be verified and reused before it can get a higher priority. Comet keeps these states for a record:
+Comet maintains the following record states:
 
 | State | Product meaning |
 | --- | --- |
-| `trial` | Has preliminary grounds and joins related tasks at lower priority |
-| `proven` | Comes from an explicit request, a directly checkable fact, or stable content reused successfully |
-| `enforced` | Bound to a currently existing, successfully executed deterministic verification; Project Policies only |
-| `superseded` | Was corrected, its bound verification command became invalid, or it was replaced by higher-priority content |
+| `proven` | Active record participating in matching tasks (legacy `trial` records are read as active) |
+| `enforced` | Bound to an existing, verified deterministic check; used only for Project Policies |
+| `superseded` | Corrected, superseded by a newer version, or bound to a missing verification command |
 
-Forgetting writes an independent tombstone. When Comet replays historical events it recognizes the tombstone, so forgotten content never takes effect again.
+Forgetting writes a separate tombstone marker so forgotten items do not reappear during sync or replay. Personal Memory supports rollback by default, while `--permanent` performs permanent deletion.
 
 ## Failure isolation
 
-Add, correct, forget, and expand are operations the user is waiting on. When one fails, Comet returns the real error and keeps the original state.
+Explicit add, correct, forget, and expand operations are user-awaited actions. If an operation fails, Comet returns the actual error and preserves the existing state.
 
-When background capture, Reflection, retrieval, or a Learner fails, Comet records the diagnostic and continues the current workflow. Personal Memory and Project Knowledge use separate Providers, storage, and scopes, so one plugin's failure never interrupts the other kind of long-term context.
+When a task lookup times out or a Provider fails, Comet records diagnostics and continues the workflow. Personal Memory and Project Knowledge use separate Providers, storage, and scopes so a failure in one plugin never interrupts the other.
 
 ## Product boundaries
 
-Agent Learning Loop produces viewable, correctable, traceable external context. It does not train or fine-tune the model, and it respects these boundaries:
+Agent Learning Loop manages traceable, correctable external context. It does not train or fine-tune models and enforces these boundaries:
 
-- Never saves full chats, full task traces, or hidden reasoning;
-- Never publishes personal project habits as team knowledge automatically;
-- Never overwrites `AGENTS.md`, Rule, Skill, or project configuration;
-- Never auto-generates linter, test, build, or CI configuration for an unknown stack;
-- Never expands permissions for operations such as commit, push, delete, and publish.
+- Never stores full chat transcripts, full task traces, or hidden reasoning;
+- Never promotes personal project habits into team knowledge automatically;
+- Never overwrites `AGENTS.md`, Rules, Skills, or project configuration;
+- Never generates linter, test, build, or CI configurations for unknown stacks;
+- Never expands commit, push, delete, or publish permissions.
 
 ## Further reading
 
-- [Personal Memory: Keeping collaboration preferences effective](/en/plugins/personal-memory)
-- [Personal Memory Principles: From user signals to task context](/en/plugins/personal-memory-principles)
-- [Project Knowledge: Extracting and reusing project rules in tasks](/en/plugins/project-rules)
-- [Project Knowledge Principles: From project evidence to task context](/en/plugins/project-knowledge-principles)
+- [Personal Memory: Preserving Your Preferences Across Tasks](/en/plugins/personal-memory)
+- [Principles of Personal Memory](/en/plugins/personal-memory-principles)
+- [Project Knowledge: Capturing and Reusing Project Rules](/en/plugins/project-rules)
+- [Principles of Project Knowledge](/en/plugins/project-knowledge-principles)

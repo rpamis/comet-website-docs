@@ -5,7 +5,7 @@ description: '了解 Comet 如何从基础项目结构和实际任务结果中�
 
 在大型代码库中，Agent 需要消耗 Token 查找目录结构、模块依赖和编码约定。缺少这些信息时，Agent 可能漏掉配套改动，或再次遇到团队已解决的问题。
 
-**Project Knowledge（项目知识）让 Comet 保存有据可查的项目架构事实与工程约束**。在日常执行需求、代码审查与归档时，Comet 会自动提炼可复用的项目规律，并在后续任务中召回相关内容，帮助 Agent 找到相关入口、补全影响范围并沿用已有的验证方式。
+**Project Knowledge（项目知识）让 Comet 保存有据可查的项目架构事实与工程约束**。Comet 按固定规则从源码和文档提取项目结构与验证命令，并支持显式保存可复用的项目经验，在后续任务中按需召回，帮助 Agent 找到相关入口、补全影响范围并沿用已有的验证方式。
 
 <Tip>
   **默认启用，与仓库 Rule 并存**
@@ -68,37 +68,39 @@ Project Policy 记录在日常开发和任务验收中提炼出的工程规范�
 | `failure-resolution` | 经过测试复验的缺陷解决方案 | 遇到前端资源过期报错时，先重新构建再运行端到端测试 |
 
 <Info>
-  **带自动验证的策略（enforced）**：当一条策略关联了具体的测试或校验命令且已成功执行时，会进入 `enforced` 状态。在 Native 流程中，这些命令会自动纳入 Verify 验收环节，由自动化检查执行该规范。
+  **带自动验证的策略（enforced）**：在规则或策略中关联具体的测试或校验命令并成功执行后，对应命令会在匹配任务中作为验证策略提供给 Agent，用于核对执行约束。
 </Info>
 
-## 项目记忆：Agent 直接记录的高置信度经验
+## 项目记忆：显式保存的可复用经验
 
-项目记忆（Project Memory）是项目知识体系中的文件层轻量经验记录。排查或实现过程中，Agent 可按需调用 `comet knowledge query` 查询已有项目经验；在问题复验或任务通过验收后，Agent 会直接调用 `comet knowledge remember` 将验证过的排错或开发技巧记入本机缓存：
+项目记忆（Project Memory）是项目知识体系中的文件层轻量经验记录。排查或实现过程中，Agent 可按需调用 `comet knowledge query` 查询已有项目经验；在问题复验或任务通过验收后，通过 `comet knowledge remember` 或 Dashboard 新增操作写入本地 Markdown 文件：
 
 ```bash
-comet knowledge remember . --title "构建前需先清理缓存" --text "修改协议字段后，需先执行 pnpm clean 再编译，否则产物哈希不一致" --type procedure --paths "packages/core"
+comet knowledge remember . --title "构建前需先清理缓存" --text "修改协议字段后，需先执行 pnpm clean 再编译，否则产物哈希不一致" --type procedure --paths "packages/core" --evidence docs/build.md
 ```
 
 - `--type` 支持 `fact`、`decision`、`pattern`、`procedure`、`constraint`、`failure-resolution`，默认为 `pattern`；
-- 标题相同时更新原记录，不创建重复记录；
-- 经验保存在本地缓存的 `MEMORY.md` 索引与独立 Markdown 文件中，不污染 Git 工作区；
-- 任务执行时，上下文清单会优先提供相关的经验摘要，Agent 按需展开阅读完整正文。
+- 经验写入 `memory/<slug>.md`，索引保存在同目录的 `MEMORY.md`，不污染 Git 工作区；
+- 同一标题默认更新原条目，不创建重复记录；
+- 在 Dashboard 中新增手动规则时，还可限定适用路径、操作、阶段并附带验证命令；
+- 使用 `comet knowledge forget . --memory <slug>` 移除文件型经验后，该条目无法再被展开。
 
 ## 上下文匹配与提供流程
 
 ```mermaid
 flowchart TD
-  S["1. 读取项目来源（源码、配置、文档）"] --> F["2. 核对记录状态与验证命令"]
+  S["1. 读取项目来源（源码、配置、文档、项目记忆）"] --> F["2. 核对记录状态、阶段与操作"]
   F --> R["3. 执行混合检索与排序"]
   R --> C["4. 匹配当前任务<br/>Context Director"]
-  C --> K["5. 提供关键策略与 Context Manifest"]
+  C --> K["5. 提供匹配策略与 Context Manifest"]
   K --> E["6. Agent 按需展开详情与证据"]
   E --> A["7. 指导当前编码与验证"]
 ```
 
-1. **候选过滤**：根据当前项目、编辑文件路径、当前阶段（如 Build 或 Verify）与操作动作筛选记忆；
-2. **轻量清单注入**：默认以 Context Manifest 摘要注入，避免大量文本占用上下文；
-3. **来源引用核对**：源文件修改后，已记录的项目知识与经验仍保留可用，不会因文件变动或跨 worktree 查找自动失效；展开时会展示关联路径与当前工作区缺失文件的提示，供 Agent 结合当前代码核对。
+1. **条件过滤**：先按阶段和操作筛选规则，再结合当前项目与路径排序；目标路径未知时，相关规则可先作为可展开摘要提供，传入匹配路径后在预算内提供正文；
+2. **检索超时与部分上下文**：可在项目设置中将显式任务查询超时设为 10–60 秒（默认 30 秒）。知识提供方响应较慢时，先返回已完成的项目记忆与个人记忆；
+3. **来源引用核对**：源文件修改后，已记录的项目知识与经验仍保留可用，不会因文件变动或跨 worktree 查找自动失效；展开时会展示关联路径与当前工作区缺失文件的提示，供 Agent 结合当前代码核对；
+4. **本地语料增量索引**：本地文档检索突破 512 个文件限制，重复查询时跳过未变更的源文件；全量重建通过 `comet knowledge rebuild` 遍历所有合规来源。
 
 ## 管理与排查入口
 
@@ -112,9 +114,9 @@ comet dashboard
 
 进入 **项目知识** 模块：
 
-手动新增的项目知识保存后显示为 **已启用**，会在下一次匹配的任务中提供给 Agent。来源路径和验证命令可以按需填写。
+新增手动规则会保存为 Markdown 文件，支持填写可选路径、操作、阶段和验证命令，保存后即可在 **项目记忆** 中打开并会在下一次匹配的任务中生效。已有 SQLite 记录仍可在线编辑和纠正，实际交付历史与运行性能指标继续保留。
 
-- **卡片式分类浏览**：分门别类查看项目模型（架构拓扑）与项目策略（决策规范），清晰核对适用路径与来源证据；
+- **卡片式分类浏览**：分门别类查看项目模型（架构拓扑）、项目策略与项目记忆，核对适用路径、来源证据与实际交付次数、时间及原因；
 - **交互式检索模拟**：在输入框中填入一段任务目标（如“修改用户登录认证”），面板会立即显示命中的知识条目、打分排序与具体的 `whyApplied` 触发理由，方便调试规则；
 - **在线编辑与索引重建**：直接在线编辑内容、废弃过期记录或一键重建本地全文索引。
 
@@ -134,7 +136,11 @@ comet knowledge list . --state proven
 # 手动新增一条经验
 comet knowledge remember . --title "统一使用 pnpm 运行单测" --text "由于 monorepo 软链接机制，必须通过 pnpm test 执行" --type constraint
 
-# 纠正、遗忘与一键重建索引
+# 展开某条项目记忆
+comet task . --task "修改认证模块" --path src/auth --operation edit --phase build --session <id> --expand-context "project-memory:<slug>" --json
+
+# 忘记文件型经验，或纠正、废弃 SQLite 记录与重建索引
+comet knowledge forget . --memory <slug>
 comet knowledge correct . --id <记录标识> --text "更新后的说明"
 comet knowledge forget . --id <记录标识>
 comet knowledge rebuild .

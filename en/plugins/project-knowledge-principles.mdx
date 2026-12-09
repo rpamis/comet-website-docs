@@ -5,7 +5,7 @@ description: "Understand how Project Knowledge builds a structured base Project 
 
 For setup, configuration, and everyday commands, see [Project Knowledge](/en/plugins/project-rules). This page explains how Project Knowledge builds records from project evidence, verifies sources, and provides content to tasks.
 
-Project Knowledge builds project understanding from two kinds of input: basic project sources such as the manifest, configuration, directory structure, and specified documents, and task-execution events such as Review, verification, failure re-verification, change archives, and application results.
+Project Knowledge builds project understanding from two kinds of input: repository sources such as the manifest, configuration, directory structure, source code, docs, and executed verifications, and explicitly saved project lessons (`memory/<slug>.md` and `MEMORY.md`).
 
 Only content that has a source, can be given an applicable scope, and helps later tasks is saved as a Project Knowledge Record. Project Knowledge never takes over Rules you wrote, and it never generates a project Wiki that covers the whole repository.
 
@@ -15,7 +15,7 @@ Only content that has a source, can be given an applicable scope, and helps late
 | --- | --- |
 | Corpus | Defines the Markdown sources that can be split, indexed, and retrieved |
 | Project Model Builder | Generates topology, fact, and dependency records from directly verifiable project structure |
-| Project Policy Learner | Distills project policies from accepted decisions, verification results, and failure-handling records |
+| Project Memory | File-based layer storing explicitly saved `memory/<slug>.md` lessons and the `MEMORY.md` index |
 | Project Knowledge Record | Keeps the content, scope, sources, verification method, relationships, and lifecycle |
 | Project Knowledge Provider | Provides the unified save-and-query interface for Local or Remote |
 | Context Director | Runs the second-layer filtering and context budget control for the current task |
@@ -25,14 +25,11 @@ Only content that has a source, can be given an applicable scope, and helps late
 
 ```mermaid
 flowchart TD
-  S["1. Read basic project sources"] --> M["2. Build a limited Project Model"]
-  M --> E["3. Receive task-execution events"]
-  E --> L["4. Distill reusable Models or Policies"]
-  L --> P["5. Write to the Project Knowledge Provider"]
-  P --> Q["6. Check record state and retrieve"]
-  Q --> D["7. Match the task and provide context"]
-  D --> F["8. Record actual application results"]
-  F -. keep calibrating .-> E
+  S["1. Read repository sources & Project Memory"] --> M["2. Deterministic extraction of Models & checks"]
+  M --> P["3. Write to Local / Remote storage"]
+  P --> Q["4. Check record state and hybrid search"]
+  Q --> D["5. Match the task and provide context"]
+  D --> E["6. Expand, correct, or forget on demand"]
 ```
 
 Three kinds of objects in this chain play different roles:
@@ -84,19 +81,14 @@ Project Model only keeps structural information that can be extracted determinis
 
 A Project Model extracted under fixed rules can enter the `proven` (confirmed) state directly and keeps its source paths for verification before a task uses it. It is made of structured knowledge records; it never becomes a directory-style or chapter-style Wiki of the whole project.
 
-### Project Policy Learner
+### Project Memory and Manual Rules
 
-The Project Policy Learner extracts and updates engineering experience during task execution:
+Project lessons and manual rules are saved explicitly:
 
-| Event | Policy that can form |
-| --- | --- |
-| Review conclusion accepted and acted on | `decision` or `constraint` |
-| Fault with completed root-cause analysis and re-verification | `failure-resolution` |
-| Verification executed successfully | Record the executed command as verification evidence |
-| Change archived | Final `decision`, `pattern`, `procedure`, and deprecations |
-| Context outcome | Strengthens, rewrites, or replaces a `trial` policy |
-
-Experiences that need interpretation go to the current Agent for review by default; see [Project Knowledge](/en/plugins/project-rules#management-and-inspection) for usage. Newly distilled policies start in `trial` and are promoted to `proven` after helping later tasks successfully. Source refresh does not replace validation through actual use.
+- **CLI writes**: Use `comet knowledge remember` to save reusable lessons into `memory/<slug>.md` and `MEMORY.md`. Reusing a title updates the original entry; removing an entry with `comet knowledge forget --memory <slug>` prevents later expansion.
+- **Dashboard additions**: New manual rules added in Dashboard are saved as Markdown with optional paths, operations, phases, and verification commands, and can be opened in **Project Memory**.
+- **Deterministic verification extraction**: Executed and verified project commands are still extracted deterministically as policy records; Native SDK auto-archive records the finalized archive and changed Spec evidence and prompts a review of related project knowledge without rewriting it automatically.
+- **Legacy record compatibility**: Existing manual records, deterministic records, and legacy `trial` entries in SQLite remain readable (`trial` entries are treated as active) and can still be corrected or marked `superseded`.
 
 ## Record: the traceable knowledge unit
 
@@ -113,10 +105,10 @@ A Project Knowledge Record contains at least the following:
 | `sources` and `sourcePaths` | Point to project-relative source paths and anchors |
 | verification | Connects real project commands with the expected result |
 | authority | Distinguishes `automatic`, `user`, and `repository` |
-| lifecycle | Represents `trial` / `proven` / `enforced` / `superseded` |
-| application statistics | Record the number of uses and the success, ignore, correction, and failure results |
+| lifecycle | Represents `proven` / `enforced` / `superseded` (legacy `trial` records are read as active) |
+| delivery statistics | Records actual delivery counts, timestamps, delivery modes, and match reasons |
 
-The system judges whether multiple records point to the same thing by content: updating content creates a new version and keeps its relationship with the old version, which reduces near-duplicate entries. Content you explicitly corrected has higher authority; automatic distillation can only add evidence or form a pending version.
+The system judges whether multiple records point to the same thing by content: updating content creates a new version and keeps its relationship with the old version, reducing near-duplicate entries. Content you explicitly corrected has higher authority and is never rewritten automatically in the background.
 
 ## Policy Compiler: policy activation
 
@@ -146,10 +138,10 @@ project / path / operation / phase / type / state filter
   → FTS section candidates
   → bounded ripgrep strong matches + changed-file supplement
   → controlled relationship expansion
-  → ranking by record state and application feedback
+  → ranking by record state and match relevance
 ```
 
-SQLite FTS5 provides section-level full-text indexing and ranking; bounded ripgrep searches the Markdown corpus for exact matches, changed-file supplements, and failure fallback. When the SQLite index is corrupted, locked, or FTS is unavailable, the system can rebuild it or fall back to bounded Markdown search.
+SQLite FTS5 provides section-level full-text indexing and ranking; bounded ripgrep searches the Markdown corpus for exact matches, changed-file supplements, and failure fallback. The Local Provider indexes eligible documents beyond the former 512-file limit: routine lookups refresh incrementally within a time limit and skip unchanged sources, while `comet knowledge rebuild` traverses all eligible sources and verifies live content on delivery. When the SQLite index is corrupted, locked, or FTS is unavailable, the system can rebuild it or fall back to bounded Markdown search.
 
 Hybrid retrieval covers both semantic recall and exact matching, reducing broad blind searches and improving coverage of the full change scope.
 
@@ -170,12 +162,12 @@ The Provider query returns a candidate set. Context Director then applies a seco
 
 - Drops candidates that do not match the current project, path, task, operation, or phase;
 - Excludes `superseded`;
-- Ranks `proven` and `enforced` ahead of `trial`;
-- Ranks repository-level sources and records you explicitly provided ahead of automatic inference;
-- Ranks specific scopes and recently successful applications higher;
-- Ranks corrected or failure-involved content lower.
+- Ranks `enforced` and `proven` ahead (legacy `trial` entries are matched as active);
+- Ranks repository-level sources and records you explicitly provided ahead;
+- Ranks specific scopes and exact path matches higher;
+- File-based manual rules are filtered by phase and operation first: when the target path is unknown, matching rules can appear as summaries, and when a matching path is supplied, the body is delivered within budget.
 
-A few key Project Policies can be provided in full. Project Model entries, `trial` policies, long procedures, and evidence usually enter the Context Manifest.
+A few key Project Policies can be provided in full. Project Model entries, long procedures, and evidence usually enter the Context Manifest.
 
 The Manifest uses stable IDs and carries:
 
@@ -185,7 +177,7 @@ The Manifest uses stable IDs and carries:
 - `whyApplied`;
 - Application ID.
 
-The Agent gets the full content, sources, and verification through `expand`. The per-task character budget limits only the content injected for the current task, never the total records the Provider holds.
+The Agent gets the full content, sources, and verification through `expand` using the same task, phase, operation, path, and session parameters. The per-task character budget limits only the content injected for the current task, never the total records the Provider holds. Set the explicit task lookup timeout to 10–60 seconds in Project Settings (default 30 seconds); when the timeout is reached, Comet preserves completed project and personal memories and returns partial context without blocking the task.
 
 ## Main workspace and linked worktrees
 
@@ -242,11 +234,10 @@ You can keep writing project constraints in the Rule carriers your target platfo
 
 | Where it fails | Product behavior |
 | --- | --- |
-| Query or retrieval | The current task continues; no failed content is provided |
+| Query or retrieval | Preserves completed items on timeout; on failure, the current task continues without failed content |
 | Referenced source file missing or unreadable | Keep the record available; flag missing paths on expansion so the Agent can verify against current code (stop serving only when `superseded` or when an `enforced` verification command no longer exists) |
 | FTS index corrupted | Rebuild the index or fall back to bounded ripgrep |
-| Background learning | The Journal is kept so it can replay later |
 | Correction or retirement | Returns the actual error and keeps the original state |
-| Plugin disabled or uninstalled | Learning, querying, policy verification, SQLite access, and Remote requests stop |
+| Plugin disabled or uninstalled | Querying, policy verification, SQLite access, and Remote requests stop |
 
 Return to [Project Knowledge](/en/plugins/project-rules), or continue with [Agent Learning Loop](/en/plugins/agent-learning-loop).
