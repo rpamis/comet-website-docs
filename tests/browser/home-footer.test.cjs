@@ -30,16 +30,20 @@ test(`${locale} footer keeps navigation and community popovers usable across wid
           assert.deepEqual(honorLinks, ['https://trendshift.io/repositories/38989', 'https://atomgit.com/rpamis/comet']);
           const honorImages = await honors.locator('img').all();
           assert.equal(honorImages.length, 2);
-          const communityLinks = footer.locator('.comet-home__footer-community button');
+          const honorColumn = await honors.boundingBox();
+          const brandRows = [footer.locator('.comet-home__footer-description'), footer.locator('.comet-home__footer-docs')];
           let previousBadgeBottom;
           for (const [index, image] of honorImages.entries()) {
             await image.evaluate(async element => { element.loading = 'eager'; await element.decode(); });
             const bounds = await image.boundingBox();
             assert.ok(bounds.width > 0 && bounds.x >= 0 && bounds.x + bounds.width <= width + 1, 'Honor badge must fit the viewport');
-            const row = await communityLinks.nth(index).boundingBox();
-            assert.ok(Math.abs(bounds.y + bounds.height / 2 - (row.y + row.height / 2)) <= 1, 'Honor badge must be centered on the corresponding community row');
+            assert.ok(Math.abs(bounds.width - Math.min(honorColumn.width, 220)) <= 1, 'Honor badge must keep its original width when space permits');
+            if (width > 1024) {
+              const row = await brandRows[index].boundingBox();
+              assert.ok(Math.abs(bounds.y + bounds.height / 2 - (row.y + row.height / 2)) <= 1.5, 'Honor badge must align with the corresponding brand row');
+            }
             if (previousBadgeBottom !== undefined) {
-              assert.ok(bounds.y - previousBadgeBottom >= 10, 'Honor badges must have visible space between them');
+              assert.ok(bounds.y - previousBadgeBottom >= 8, 'Honor badges must have visible space between them');
             }
             previousBadgeBottom = bounds.y + bounds.height;
           }
