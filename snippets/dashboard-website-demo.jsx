@@ -1,5 +1,5 @@
 export const DashboardWebsiteDemo = ({ language = 'zh' }) => {
-  const ASSET_VERSION = '0.5.9-website-49';
+  const ASSET_VERSION = '0.5.9-website-50';
   const DESIGN_WIDTH = 1444;
   const DESIGN_HEIGHT = 901;
   const MOBILE_BREAKPOINT = 768;
@@ -12,20 +12,12 @@ export const DashboardWebsiteDemo = ({ language = 'zh' }) => {
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return undefined;
-    const statusCard = stage.closest('.comet-home__hero-stage')?.querySelector('.comet-home__float--pass');
 
     const updateScale = () => {
       const fitScale = Math.min(stage.clientWidth / DESIGN_WIDTH, 1);
       const nextScale =
         stage.clientWidth <= MOBILE_BREAKPOINT ? Math.max(fitScale, MOBILE_MIN_SCALE) : fitScale;
       const nextScrollable = nextScale - fitScale > 0.001;
-      const statusBounds = statusCard?.getBoundingClientRect();
-      if (statusBounds?.width && nextScale) {
-        const offset = (statusBounds.left - stage.getBoundingClientRect().right - 8) / nextScale;
-        stage.style.setProperty('--dashboard-language-menu-offset', `${Math.min(0, offset)}px`);
-      } else {
-        stage.style.removeProperty('--dashboard-language-menu-offset');
-      }
       setViewport((current) =>
         Math.abs(current.scale - nextScale) < 0.001 && current.isScrollable === nextScrollable
           ? current
@@ -36,7 +28,6 @@ export const DashboardWebsiteDemo = ({ language = 'zh' }) => {
     updateScale();
     const observer = new ResizeObserver(updateScale);
     observer.observe(stage);
-    if (statusCard) observer.observe(statusCard);
     return () => observer.disconnect();
   }, []);
 
@@ -136,13 +127,7 @@ export const DashboardWebsiteDemo = ({ language = 'zh' }) => {
       if (!shadow) return;
       const style = document.createElement('style');
       // The popup library measures clipping ancestors inside this shadow root.
-      style.textContent = `${cssSource}
-        #portal-root { overflow: hidden; }
-        /* Shift the menu without moving the wrapper used for popup alignment. */
-        #portal-root .ant-dropdown-menu:has([role="menuitem"] [lang]) {
-          translate: var(--dashboard-language-menu-offset, 0) 0;
-        }
-      `;
+      style.textContent = `${cssSource}\n#portal-root { overflow: hidden; }`;
       const link = shadow.querySelector('link[rel="stylesheet"]');
       if (link) {
         link.replaceWith(style);

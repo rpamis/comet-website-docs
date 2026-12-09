@@ -30,10 +30,18 @@ test(`${locale} footer keeps navigation and community popovers usable across wid
           assert.deepEqual(honorLinks, ['https://trendshift.io/repositories/38989', 'https://atomgit.com/rpamis/comet']);
           const honorImages = await honors.locator('img').all();
           assert.equal(honorImages.length, 2);
-          for (const image of honorImages) {
+          const communityLinks = footer.locator('.comet-home__footer-community button');
+          let previousBadgeBottom;
+          for (const [index, image] of honorImages.entries()) {
             await image.evaluate(async element => { element.loading = 'eager'; await element.decode(); });
             const bounds = await image.boundingBox();
             assert.ok(bounds.width > 0 && bounds.x >= 0 && bounds.x + bounds.width <= width + 1, 'Honor badge must fit the viewport');
+            const row = await communityLinks.nth(index).boundingBox();
+            assert.ok(Math.abs(bounds.y + bounds.height / 2 - (row.y + row.height / 2)) <= 1, 'Honor badge must be centered on the corresponding community row');
+            if (previousBadgeBottom !== undefined) {
+              assert.ok(bounds.y - previousBadgeBottom >= 10, 'Honor badges must have visible space between them');
+            }
+            previousBadgeBottom = bounds.y + bounds.height;
           }
           assert.equal(await footer.locator('.comet-home__footer-wordmark-text').innerText(), 'Comet');
           assert.equal(await page.locator('.comet-home__section-frame, .comet-home__footer-signature').count(), 0);

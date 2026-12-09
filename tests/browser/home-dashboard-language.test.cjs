@@ -4,7 +4,7 @@ const { chromium } = require(process.env.COMET_PLAYWRIGHT_MODULE || 'playwright'
 
 const base = process.env.COMET_DOCS_URL || 'http://localhost:3000';
 
-test('the homepage Dashboard language menu fits inside the preview and can be used', async (t) => {
+test('the homepage Dashboard language menu stays attached to its trigger', async (t) => {
   const browser = await chromium.launch({
     headless: true,
     ...(process.env.COMET_CHROMIUM_EXECUTABLE
@@ -50,6 +50,7 @@ test('the homepage Dashboard language menu fits inside the preview and can be us
           await menu.evaluate(awaitAnimation);
 
           const panel = await stage.boundingBox();
+          const button = await trigger.boundingBox();
           const popup = await menu.boundingBox();
           assert(popup.y >= panel.y - 1, `Menu top ${popup.y} is above preview top ${panel.y}`);
           assert(popup.x >= panel.x - 1, 'Language menu extends past the left edge of the preview');
@@ -62,17 +63,12 @@ test('the homepage Dashboard language menu fits inside the preview and can be us
             'Language menu extends past the bottom of the preview',
           );
 
-          const badge = page.locator('.comet-home__float--pass');
-          if (await badge.isVisible()) {
-            const bounds = await badge.boundingBox();
-            assert(
-              bounds.y + bounds.height <= popup.y ||
-                bounds.y >= popup.y + popup.height ||
-                bounds.x + bounds.width <= popup.x ||
-                bounds.x >= popup.x + popup.width,
-              'Homepage status badge covers the language menu',
-            );
-          }
+          assert(
+            Math.abs(popup.x + popup.width - (button.x + button.width)) <= 2,
+            'The menu right edge must align with the language button',
+          );
+          const verticalGap = popup.y - (button.y + button.height);
+          assert(verticalGap >= 0 && verticalGap <= 8, 'The menu must open just below the button');
 
           await menu.scrollIntoViewIfNeeded();
           await japanese.click();
