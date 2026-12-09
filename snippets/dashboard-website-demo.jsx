@@ -1,5 +1,5 @@
 export const DashboardWebsiteDemo = ({ language = 'zh' }) => {
-  const ASSET_VERSION = '0.5.9-website-50';
+  const ASSET_VERSION = '0.5.9-website-51';
   const DESIGN_WIDTH = 1444;
   const DESIGN_HEIGHT = 901;
   const MOBILE_BREAKPOINT = 768;
@@ -127,7 +127,15 @@ export const DashboardWebsiteDemo = ({ language = 'zh' }) => {
       if (!shadow) return;
       const style = document.createElement('style');
       // The popup library measures clipping ancestors inside this shadow root.
-      style.textContent = `${cssSource}\n#portal-root { overflow: hidden; }`;
+      style.textContent = `${cssSource}
+        #portal-root { overflow: hidden; }
+        @media (prefers-reduced-motion: reduce) {
+          /* Keep the dropdown's intermediate alignment offsets out of the transition. */
+          #portal-root .ant-dropdown:has([role="menuitem"] [lang]) {
+            transition-property: none !important;
+          }
+        }
+      `;
       const link = shadow.querySelector('link[rel="stylesheet"]');
       if (link) {
         link.replaceWith(style);

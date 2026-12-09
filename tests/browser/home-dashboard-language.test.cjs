@@ -12,13 +12,15 @@ test('the homepage Dashboard language menu stays attached to its trigger', async
       : {}),
   });
   try {
-    for (const [locale, width] of [
+    for (const [locale, width, reducedMotion = 'no-preference'] of [
       ['zh', 1600],
       ['en', 1280],
       ['zh', 390],
+      ['zh', 1600, 'reduce'],
+      ['en', 390, 'reduce'],
     ]) {
-      await t.test(`${locale} at ${width}px`, async () => {
-        const page = await browser.newPage({ viewport: { width, height: 900 } });
+      await t.test(`${locale} at ${width}px (${reducedMotion})`, async () => {
+        const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion });
         page.setDefaultTimeout(6000);
         try {
           await page.goto(`${base}/${locale}/home`, {
