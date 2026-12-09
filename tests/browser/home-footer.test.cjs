@@ -24,7 +24,17 @@ test(`${locale} footer keeps navigation and community popovers usable across wid
           await page.locator('.comet-home__loader.is-hidden').waitFor({ state: 'attached' });
           const footer = page.locator('.comet-home__footer--expanded');
           await footer.waitFor();
-          assert.deepEqual(await footer.locator('h2').allTextContents(), locale === 'zh' ? ['资源', '项目', '社区'] : ['Resources', 'Project', 'Community']);
+          assert.deepEqual(await footer.locator('h2').allTextContents(), locale === 'zh' ? ['资源', '项目', '社区', '荣誉'] : ['Resources', 'Project', 'Community', 'Honors']);
+          const honors = footer.locator('.comet-home__footer-community + .comet-home__footer-honors');
+          const honorLinks = await honors.locator('a').evaluateAll(links => links.map(link => link.href));
+          assert.deepEqual(honorLinks, ['https://trendshift.io/repositories/38989', 'https://atomgit.com/rpamis/comet']);
+          const honorImages = await honors.locator('img').all();
+          assert.equal(honorImages.length, 2);
+          for (const image of honorImages) {
+            await image.evaluate(async element => { element.loading = 'eager'; await element.decode(); });
+            const bounds = await image.boundingBox();
+            assert.ok(bounds.width > 0 && bounds.x >= 0 && bounds.x + bounds.width <= width + 1, 'Honor badge must fit the viewport');
+          }
           assert.equal(await footer.locator('.comet-home__footer-wordmark-text').innerText(), 'Comet');
           assert.equal(await page.locator('.comet-home__section-frame, .comet-home__footer-signature').count(), 0);
           assert.equal(await page.locator('.comet-home__feature--ruled').count(), 3);
