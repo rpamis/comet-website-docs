@@ -1,13 +1,13 @@
-export const SponsorBrands = ({ sponsors = [], tier = 'standard', lang = 'zh' }) => {
+export const SponsorBrands = ({ sponsors = [], tier = 'standard', lang = 'zh', marquee = true }) => {
   // Kept inside the component: the snippet is compiled per-page and non-exported
   // top-level declarations can be dropped from the evaluated chunk.
   const strings = {
     zh: {
-      emptyStandard: '成为首位标准赞助商',
+      emptyStandard: '成为标准赞助商',
       marqueeLabel: '标准赞助商，悬停或聚焦可暂停滚动',
     },
     en: {
-      emptyStandard: 'Become the first standard sponsor',
+      emptyStandard: 'Become a standard sponsor',
       marqueeLabel: 'Standard sponsors — hover or focus to pause scrolling',
     },
   };
@@ -39,7 +39,7 @@ export const SponsorBrands = ({ sponsors = [], tier = 'standard', lang = 'zh' })
     );
   };
 
-  if (tier !== 'standard') {
+  if (tier !== 'standard' || !marquee) {
     return <>{sponsors.map(sponsor => <Brand key={sponsor.id} sponsor={sponsor} />)}</>;
   }
   if (!sponsors.length) {

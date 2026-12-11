@@ -6,7 +6,7 @@ const source = readFileSync(new URL('../snippets/sponsors.mdx', import.meta.url)
 const config = JSON.parse(source.match(/export const sponsorConfig = ([\s\S]+?);/)[1]);
 
 test('sponsor configuration has valid records, local logos, and available seats', () => {
-  assert.deepEqual(Object.keys(config).sort(), ['chief', 'friend', 'premium', 'standard']);
+  assert.deepEqual(Object.keys(config).sort(), ['chief', 'formerStandard', 'friend', 'premium', 'standard']);
   assert.ok(config.chief.length <= 1, 'chief sponsorship has one seat');
   assert.ok(config.premium.length <= 3, 'premium sponsorship has three seats');
   const ids = new Set();
