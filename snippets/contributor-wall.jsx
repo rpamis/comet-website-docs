@@ -37,7 +37,16 @@ export const ContributorWall = ({ firstCommitLabel }) => {
     ['Christian-Sidak', 61099993, '2026-12-13'],
   ];
 
-  return (
+  // Earliest explicit credit on master: "Generated with" for Qoder, "Co-authored-by" for the others.
+  const aiCredits = [
+    ['Qoder', '/img/platforms/coding/qoder.svg', '2026-05-15', '09a9cc675ec39416e314f9a344fba3c493c010ad'],
+    ['Claude', '/img/platforms/coding/claude-code.svg', '2026-05-17', '0a21951a547c0da19c5732e0df8259b095a1ace3'],
+    ['Gemini Code Assist', 'https://avatars.githubusercontent.com/u/176961590?s=64', '2026-05-28', '11e4d11d70ebaf7c0a3e9f4ba3a89cc2d98394b1'],
+    ['Codex', '/img/platforms/coding/codex.svg', '2026-06-08', 'caf0f38604d02429c37ff3df58bea4d676307ab1'],
+    ['Cursor', '/img/platforms/coding/cursor.svg', '2026-07-15', '7ec698d2752964becacc8a6c7b6c1cec4a295d71'],
+  ];
+
+  const people = (
     <ol className="comet-home__contributors-list" role="list">
       {contributors.map(([login, id, firstCommit]) => (
         <li key={id}>
@@ -66,5 +75,29 @@ export const ContributorWall = ({ firstCommitLabel }) => {
         </li>
       ))}
     </ol>
+  );
+
+  return (
+    <>
+      {people}
+      <div className="comet-home__ai-credits">
+        <span className="comet-home__ai-label" aria-hidden="true">AI</span>
+        <ol role="list" aria-label="AI">
+          {aiCredits.map(([name, icon, date, commit]) => (
+            <li key={name}>
+              <a
+                href={`https://github.com/rpamis/comet/commit/${commit}`}
+                aria-label={`${name} · ${firstCommitLabel} ${date}`}
+                translate="no"
+              >
+                <img src={icon} alt="" width="22" height="22" loading="lazy" noZoom />
+                {name}
+                <time dateTime={date}>{date}</time>
+              </a>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </>
   );
 };
