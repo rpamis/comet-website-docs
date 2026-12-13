@@ -16,6 +16,7 @@ Amazon Q Developer uses the AWS brand mark; Bob Shell uses the IBM brand mark. T
 - `amazon-q.svg`: https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.102.0/icons/aws-color.svg
 - `devin.svg`: https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.102.0/icons/devin-color.svg
 - `github-copilot.svg`: https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.102.0/icons/githubcopilot.svg
+- `gemini.svg`: https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.102.0/icons/gemini-color.svg
 - `gemini-cli.svg`: https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.102.0/icons/geminicli-color.svg
 - `qwen-code.svg`: https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.102.0/icons/qwen-color.svg
 - `qoder.svg`: https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.102.0/icons/qoder-color.svg
