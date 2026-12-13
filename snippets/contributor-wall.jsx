@@ -1,5 +1,5 @@
 export const ContributorWall = ({ firstCommitLabel }) => {
-  // GitHub authors on rpamis/comet master at af488bb2, ordered by earliest author timestamp (UTC).
+  // GitHub authors on rpamis/comet master at 0c779fb0, ordered by earliest author timestamp (UTC).
   const contributors = [
     ['benym', 38175888, '2026-05-14'],
     ['kathy32', 41577796, '2026-05-28'],
@@ -34,6 +34,7 @@ export const ContributorWall = ({ firstCommitLabel }) => {
     ['nabeelbaghoor', 60441195, '2026-11-18'],
     ['acooler15', 19186382, '2026-11-30'],
     ['xy3xy3', 25221048, '2026-11-30'],
+    ['Christian-Sidak', 61099993, '2026-12-13'],
   ];
 
   return (
