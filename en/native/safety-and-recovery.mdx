@@ -29,7 +29,7 @@ On Agent platforms that support Hooks, every file-write tool call passes through
 | --- | --- | --- |
 | **Shape** | The current change's `brief.md`, draft Specs, and `children.yaml`. | Blocks edits to application source code before requirements are confirmed (if you intend an unrelated edit, prompts to clear task selection first). |
 | **Build** | Application code and tests inside the change's bound workspace. | Blocks writing into a shared planning directory before a Build worktree is provisioned, and blocks a Supervisor parent from editing code directly during Build. |
-| **Verify** | Read-only verification; under default `native.document_writes: allow`, manual edits are allowed and handed to the Agent to assess impact. | When set to `revert`, Hook Guard strictly blocks application code writes; verification itself does not edit code, and issues return to Build via `continuation`. |
+| **Verify** | Read-only verification; under the default edit policy, identified Verifier sessions remain read-only for implementation and requirements files. | Hook Guard blocks Verifier sessions from editing implementation and requirements files; setting `native.document_writes: revert` also blocks ordinary document and application code writes outside Build. |
 | **Archive** | Spec merges and directory moves executed transactionally by the Runtime. | Blocks Verify-only revisions from Archive and manual edits to archive control files (when set to `revert`, application code writes are blocked as well). |
 
 ### 2. Six path and ownership misoperation guards
@@ -40,6 +40,7 @@ On Agent platforms that support Hooks, every file-write tool call passes through
 4. **Block mixing formal requirements and code in a single write**: A single write call that modifies both `brief.md`/`specs/` and application source code or ordinary documents is rejected so requirement updates and implementation remain separate steps.
 5. **Block cross-change miswrites**: Attempting to edit formal files belonging to another active change (or an unregistered change) prompts you to switch tasks first or open a dedicated worktree for the new requirement.
 6. **Prevent miswrites during shared planning and after worktree handoff**: When multiple active changes share a planning branch, code edits are blocked until a dedicated Build worktree is prepared; once a change hands off to its new worktree (`executionCwd`), writes to the old planning directory are intercepted and redirected to the new path.
+7. **Branch-switch protection and rebinding**: After switching to a different branch while a change is active, Hooks block edits to implementation and requirements files until you return to the original branch or run `comet native select <change> --rebind`. Rebinding preserves the delivery target branch by default; pass `--target-branch <branch>` when you also want to change the target branch.
 
 ## Document write policy and Hook boundaries
 
@@ -48,9 +49,11 @@ Hook Guard uses two settings in `.comet/config.yaml` to control allowed writes o
 - **Non-Build write policy (`native.document_writes`)**: `walkthrough.html` and `.comet/config.yaml` are always allowed regardless of this setting. Default `allow` permits ordinary document edits outside the artifact root and preserves manual edits during Verify and Archive so the Agent can inspect the diff and assess impact without blindly wiping approvals or verification records. Setting `revert` causes Hook Guard to block ordinary document writes outside the artifact root in non-Build stages and strictly block application code writes during Verify and Archive.
 - **Custom Hook allowlist (`hook.allow_paths`)**: Allows project-specific scripts to write to designated project-relative directories and their subpaths (paths outside the project root are allowed by default). `.comet/`, the Native artifact root, and the Classic artifact root cannot be bypassed via the allowlist; if a single write touches both an allowlisted path and a protected path, the protected target is still blocked.
 
-### Hook security boundary
+### Hook security boundary and path auto-repair
 
 Hook Guard intercepts only file-write tool calls exposed by the Agent platform—it is **not an operating-system sandbox**. Files saved directly in an external editor, written by third-party background processes, or modified through unexposed platform channels do not trigger Hooks. In addition, some Agent platforms require explicitly enabling or trusting Hooks in settings; installing a plugin alone does not guarantee Hooks are active. For this reason, diff verification in Verify and candidate/workspace checks in Archive remain the final line of defense.
+
+Managed project Hooks follow the current checkout automatically after cloning, renaming a directory, or switching worktrees. If an older checkout has stale Hook paths or missing Router files, running `/comet` in a configured project (which triggers `comet workflow resolve --activate`) repairs them automatically. For DSH, launch from the project root with `dsh --patch .dsh/cordis.patch.yml`.
 
 ## Lock-free workflow design and concurrency isolation
 
@@ -68,7 +71,7 @@ The probe combines semantic confirmation with clause-level negation detection to
 - **Detects negated clauses**: It splits sentences on punctuation and conjunctions like "but" / "however". If a change name or resume verb appears inside a negated clause (such as "don't resume auth-fix, just answer a question first"), it will not treat the prompt as a resume request.
 - **Distinguishes declining a new workflow from resuming an old task**: Saying "don't start a new workflow, continue the previous one" is still recognized as resuming the existing task.
 - **Explicit opt-out phrases**: Phrases like "without comet", "just explain", or "answer only" bypass workflow routing immediately.
-- **Configuration switch**: Set `ambient_resume: false` in `.comet/config.yaml` (or ask the Agent to clear task selection) to disable passive probing.
+- **Configuration switch**: `ambient_resume` defaults to `false` when no preference is saved. Enable it via project-scoped `comet init --ambient-resume on` or `comet update --ambient-resume on`; disable passive probing and remove Comet's managed blocks from `AGENTS.md` and `CLAUDE.md` with `--ambient-resume off` (or ask the Agent to clear task selection).
 
 ## Transaction protection and offline diagnostics
 
@@ -90,6 +93,10 @@ comet native select <change-name>
 
 # Clear task selection to allow unrelated edits in the current workspace
 comet native select --none
+
+# Rebind a change after switching branches (preserves the delivery target branch unless --target-branch is passed)
+comet native select <change-name> --rebind
+comet native select <change-name> --rebind --target-branch main
 ```
 
 </Accordion>
