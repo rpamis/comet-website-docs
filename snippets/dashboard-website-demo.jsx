@@ -1,5 +1,5 @@
 export const DashboardWebsiteDemo = ({ language = 'zh' }) => {
-  const ASSET_VERSION = '0.5.9-website-51';
+  const ASSET_VERSION = '0.6.0-website-52';
   const DESIGN_WIDTH = 1444;
   const DESIGN_HEIGHT = 901;
   const MOBILE_BREAKPOINT = 768;
